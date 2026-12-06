@@ -81,12 +81,21 @@ data class LocalMuseAccount(
 
     /** Versi lokal dari [listSubtitle]. */
     fun listSubtitle(lang: String): String {
-        val exp = expiresAtMillis?.let {
-            java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
-        } ?: "?"
         val expMark = if (isExpired) (if (lang == "en") " — EXPIRED" else " — KEDALUWARSA") else ""
-        return "${quota?.summary(lang) ?: (if (lang == "en") "Tokens left: —" else "Sisa token: —")} • Exp $exp$expMark"
+        return "${quota?.summary(lang) ?: (if (lang == "en") "Tokens left: —" else "Sisa token: —")} • Exp $expiryText$expMark"
     }
+    /**
+     * Kedaluwarsa lengkap "dd MMM yyyy HH:mm" (P2-2) — satu-satunya sumber
+     * format kedaluwarsa di UI: dipakai subtitle daftar chat, sudut baris
+     * akun, dan kartu akun, supaya tanggal + jam + tahun selalu lengkap
+     * dan konsisten, bukan "HH:mm" saja atau tanpa tahun. "?" hanya kalau
+     * expiresAtMillis null (saat ini tidak pernah terjadi: ada fallback
+     * createdAt + 2 hari).
+     */
+    val expiryText: String
+        get() = expiresAtMillis?.let {
+            java.text.SimpleDateFormat("dd MMM yyyy HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
+        } ?: "?"
     val expiresAtMillis: Long?
         get() {
             val vml = expires["hatch_vml"]?.takeIf { it > 0 }?.times(1000)

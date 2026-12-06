@@ -118,4 +118,22 @@ class AccountSummaryTest {
         val account = accountWith(AccountQuota(weeklyUsedPct = 1.0), future)
         assertEquals(account.listSubtitle("id"), account.listSubtitle)
     }
+
+    // P2-2: kedaluwarsa harus lengkap "dd MMM yyyy HH:mm" (tanggal + tahun
+    // + jam) — dulu subtitle memakai "dd MMM HH:mm" (tanpa tahun) dan sudut
+    // baris akun hanya "HH:mm". Format bulan mengikuti Locale perangkat,
+    // jadi test menegaskan pola angka + tahun 4 digit, bukan nama bulan.
+    @Test
+    fun expiryText_containsFullDateAndTimeWithYear() {
+        val future = System.currentTimeMillis() / 1000 + 86_400
+        val text = accountWith(AccountQuota(weeklyUsedPct = 1.0), future).expiryText
+        assertTrue(text.matches(Regex("""\d{2} \S+ \d{4} \d{2}:\d{2}""")))
+    }
+
+    @Test
+    fun listSubtitle_expiryMatchesExpiryText() {
+        val future = System.currentTimeMillis() / 1000 + 86_400
+        val account = accountWith(AccountQuota(weeklyUsedPct = 1.0), future)
+        assertTrue(account.listSubtitle("id").contains("Exp ${account.expiryText}"))
+    }
 }

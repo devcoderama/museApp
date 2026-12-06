@@ -32,9 +32,6 @@ import com.devcoderama.museapp.ui.AccountsViewModel
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
 import com.devcoderama.museapp.ui.i18n.S
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun AccountsScreen(vm: AccountsViewModel, onOpenLogin: (String) -> Unit) {
@@ -100,9 +97,10 @@ fun AccountsScreen(vm: AccountsViewModel, onOpenLogin: (String) -> Unit) {
 @Composable
 private fun AccountCard(acc: LocalMuseAccount, selected: Boolean, vm: AccountsViewModel) {
     val s = S
-    val exp = acc.expiresAtMillis?.let {
-        SimpleDateFormat("dd MMM yyyy HH:mm", Locale.getDefault()).format(Date(it))
-    } ?: "?"
+    // P2-2: kedaluwarsa lengkap dari satu sumber (LocalMuseAccount.expiryText,
+    // "dd MMM yyyy HH:mm") — sama seperti yang dipakai daftar chat, supaya
+    // tidak ada lagi format yang terpotong di satu tempat dan lengkap di tempat lain.
+    val exp = acc.expiryText
     val status = when (acc.ok) {
         true -> s["acc_healthy"]
         false -> s["acc_broken", acc.note]

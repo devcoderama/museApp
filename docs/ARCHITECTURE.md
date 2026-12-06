@@ -94,6 +94,14 @@ diubah hanya file itu.
   padanannya untuk grup (`ChatViewModel.MESSAGE_PAGE_SIZE = 100`), supaya
   thread 500+ pesan tidak di-load sekaligus. `messages()` Flow penuh
   masih ada untuk kompatibilitas.
+- Daftar chat (P2-2): baris akun menampilkan isi pesan terakhir yang
+  sebenarnya — `ChatDao.lastMessageForAccount()` (join messages+threads
+  per akun, LIMIT 1) dan `lastGroupMessage()` untuk grup, diekspos
+  ViewModel sebagai `lastMessageByAccount` / `lastGroupMessageByGroup`
+  (bukan judul thread = pesan pertama yang dipotong 40 karakter).
+  Kedaluwarsa selalu lengkap "dd MMM yyyy HH:mm" lewat
+  `LocalMuseAccount.expiryText` (satu sumber untuk subtitle daftar chat,
+  sudut baris akun, dan kartu akun).
 - Streaming: `MuseWebEngine.streamChat()` — polling 120ms, emit snapshot
   lengkap jawaban (konsumen mengganti teks, bukan menempel delta, supaya
   revisi jawaban Muse tidak tampil dua kali). Selesai kalau teks stabil

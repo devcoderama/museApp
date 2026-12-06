@@ -44,7 +44,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.devcoderama.museapp.data.local.ChatMessageEntity
 import com.devcoderama.museapp.data.local.GroupEntity
+import com.devcoderama.museapp.data.local.GroupMessageEntity
 import com.devcoderama.museapp.data.local.LocalMuseAccount
 import com.devcoderama.museapp.ui.AccountsViewModel
 import com.devcoderama.museapp.ui.ChatViewModel
@@ -73,7 +75,10 @@ fun ChatListScreen(
     val s = S
     val accounts by accountsVm.accounts.collectAsState()
     val groups by chatVm.groups.collectAsState()
-    val threads by chatVm.threads.collectAsState()
+    // P2-2: isi pesan terakhir yang sebenarnya per akun / grup (bukan
+    // judul thread). `threads` tidak lagi dipakai di layar ini.
+    val lastMessageByAccount by chatVm.lastMessageByAccount.collectAsState()
+    val lastGroupMessageByGroup by chatVm.lastGroupMessageByGroup.collectAsState()
     var query by remember { mutableStateOf("") }
     // Menu titik tiga ala WhatsApp: Profil & Pengaturan pindah ke sini,
     // tombol orang di bar atas dihapus (permintaan user).
@@ -156,11 +161,10 @@ fun ChatListScreen(
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
                     // --- Akun Muse (satu baris per akun) ---
                     items(shownAccounts, key = { it.id }) { acc ->
-                        val last = threads.firstOrNull { it.accountId == acc.id }
                         androidx.compose.foundation.layout.Box(modifier = Modifier.animateItemPlacement()) {
                             AccountRow(
                                 account = acc,
-                                lastMessage = last?.title,
+                                lastMessage = lastMessageByAccount[acc.id],
                                 onClick = { onOpenAccountChat(acc.id) },
                             )
                         }
@@ -182,6 +186,7 @@ fun ChatListScreen(
                                     memberLabels = group.memberIds.mapNotNull { id ->
                                         accounts.firstOrNull { it.id == id }?.label
                                     },
+                                    lastMessage = lastGroupMessageByGroup[group.id],
                                     onClick = { onOpenGroup(group.id) },
                                 )
                             }
@@ -205,10 +210,12 @@ fun ChatListScreen(
 @Composable
 private fun AccountRow(
     account: LocalMuseAccount,
-    lastMessage: String?,
+    lastMessage: ChatMessageEntity?,
     onClick: () -> Unit,
 ) {
     val s = S
+    // P2-2: isi pesan terakhir yang sebenarnya (bukan judul thread).
+    val lastPreview = lastMessage?.let { lastMessagePreview(it.content, it.attachmentName) }
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -225,10 +232,10 @@ private fun AccountRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                // P2-2: kedaluwarsa lengkap "dd MMM yyyy HH:mm" (dulu
+                // hanya "HH:mm" — tanggal + tahun terpotong).
                 Text(
-                    text = account.expiresAtMillis?.let {
-                        java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
-                    } ?: "",
+                    text = account.expiryText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -242,9 +249,9 @@ private fun AccountRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (lastMessage != null) {
+            if (lastPreview != null) {
                 Text(
-                    lastMessage,
+                    lastPreview,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -259,9 +266,15 @@ private fun AccountRow(
 private fun GroupRow(
     group: GroupEntity,
     memberLabels: List<String>,
+    lastMessage: GroupMessageEntity?,
     onClick: () -> Unit,
 ) {
     val s = S
+    // P2-2: pesan grup terakhir, dengan nama pengirim (di grup ada
+    // beberapa pengirim, jadi tanpa nama tidak jelas siapa yang bicara).
+    val lastPreview = lastMessage?.let { msg ->
+        lastMessagePreview(msg.content, msg.attachmentName)?.let { "${msg.senderLabel}: $it" }
+    }
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -287,6 +300,28 @@ private fun GroupRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (lastPreview != null) {
+                Text(
+                    lastPreview,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
+}
+
+/**
+ * Teks pratinjau pesan terakhir untuk baris daftar chat (P2-2):
+ * isi pesan yang sebenarnya (baris baru diganti spasi supaya muat satu
+ * baris dengan ellipsis), atau nama lampiran kalau pesannya hanya
+ * lampiran tanpa teks. null = tidak ada yang bisa ditampilkan (belum
+ * ada pesan sama sekali) — barisnya disembunyikan pemanggil.
+ */
+internal fun lastMessagePreview(content: String, attachmentName: String?): String? {
+    val text = content.replace('\n', ' ').trim()
+    if (text.isNotEmpty()) return text
+    return attachmentName?.takeIf { it.isNotBlank() }
 }

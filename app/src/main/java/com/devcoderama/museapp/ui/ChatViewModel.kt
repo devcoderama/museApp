@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,6 +40,30 @@ class ChatViewModel(
 
     val groups = db.chatDao().groups()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * Pesan terakhir tiap akun / grup untuk daftar chat (P2-2).
+     * Baris akun menampilkan isi pesan terakhir yang sebenarnya dari
+     * thread-thread akun itu (bukan judul thread = pesan pertama yang
+     * dipotong 40 karakter), baris grup menampilkan pesan grup terakhir.
+     * Dimuat ulang setiap kali daftar thread/grup berubah — pesan baru
+     * memanggil touchThread()/touchGroup() (atau insert thread/grup),
+     * daftar berubah, query LIMIT 1 jalan lagi. Key yang tidak ada di
+     * map = akun/grup itu belum punya pesan sama sekali.
+     */
+    val lastMessageByAccount: StateFlow<Map<String, ChatMessageEntity>> =
+        threads.mapLatest { list ->
+            list.mapNotNull { it.accountId }.distinct().mapNotNull { id ->
+                db.chatDao().lastMessageForAccount(id)?.let { id to it }
+            }.toMap()
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val lastGroupMessageByGroup: StateFlow<Map<String, GroupMessageEntity>> =
+        groups.mapLatest { list ->
+            list.mapNotNull { group ->
+                db.chatDao().lastGroupMessage(group.id)?.let { group.id to it }
+            }.toMap()
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private val _currentGroupId = MutableStateFlow<String?>(null)
     val currentGroupId: StateFlow<String?> = _currentGroupId.asStateFlow()

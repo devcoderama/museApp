@@ -161,6 +161,20 @@ interface ChatDao {
     @Query("SELECT * FROM messages WHERE threadId = :threadId ORDER BY createdAt ASC LIMIT :limit")
     suspend fun lastMessages(threadId: String, limit: Int): List<ChatMessageEntity>
 
+    /** Pesan terakhir satu thread (P2-2) — untuk pratinjau di daftar chat. */
+    @Query("SELECT * FROM messages WHERE threadId = :threadId ORDER BY createdAt DESC LIMIT 1")
+    suspend fun lastMessage(threadId: String): ChatMessageEntity?
+
+    /**
+     * Pesan terakhir di seluruh thread milik satu akun (P2-2): baris akun
+     * di daftar chat menampilkan isi pesan terakhir yang sebenarnya,
+     * bukan judul thread (judul = pesan pertama yang dipotong 40 karakter
+     * saat thread dibuat). Join ke threads supaya pesan dari semua thread
+     * akun itu ikut dipertimbangkan, diurutkan terbaru dulu, LIMIT 1.
+     */
+    @Query("SELECT m.* FROM messages m INNER JOIN threads t ON m.threadId = t.id WHERE t.accountId = :accountId ORDER BY m.createdAt DESC LIMIT 1")
+    suspend fun lastMessageForAccount(accountId: String): ChatMessageEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertThread(thread: ChatThreadEntity)
 
