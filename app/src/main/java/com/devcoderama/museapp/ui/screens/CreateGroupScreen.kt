@@ -1,5 +1,8 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package com.devcoderama.museapp.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,7 +42,6 @@ import com.devcoderama.museapp.ui.AccountsViewModel
 import com.devcoderama.museapp.ui.components.Avatar
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
-import com.devcoderama.museapp.ui.components.pressScale
 import com.devcoderama.museapp.ui.theme.GlassColors
 
 /**
@@ -71,7 +73,7 @@ fun CreateGroupScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onCancel, modifier = Modifier.pressScale()) {
+                    IconButton(onClick = onCancel) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
                     }
                     Text(
@@ -147,12 +149,11 @@ fun CreateGroupScreen(
                     Button(
                         onClick = { onCreate(title.trim(), selected.toList()) },
                         enabled = selected.size >= 2,
-                        modifier = Modifier.weight(1f).pressScale(),
+                        modifier = Modifier.weight(1f),
                     ) { Text("Buat grup (${selected.size})") }
                     Spacer(modifier = Modifier.width(8.dp))
                     androidx.compose.material3.OutlinedButton(
                         onClick = onCancel,
-                        modifier = Modifier.pressScale(),
                     ) { Text("Batal") }
                 }
             }

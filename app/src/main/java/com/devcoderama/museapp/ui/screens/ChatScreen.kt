@@ -1,4 +1,7 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package com.devcoderama.museapp.ui.screens
+import androidx.compose.foundation.ExperimentalFoundationApi
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -65,7 +68,6 @@ import com.devcoderama.museapp.ui.components.AttachmentView
 import com.devcoderama.museapp.ui.components.Avatar
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
-import com.devcoderama.museapp.ui.components.pressScale
 import com.devcoderama.museapp.ui.theme.GlassColors
 
 @Composable
@@ -148,7 +150,7 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onBack != null) {
-                        IconButton(onClick = onBack, modifier = Modifier.pressScale()) {
+                        IconButton(onClick = onBack) {
                             Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
                         }
                     }
@@ -254,13 +256,12 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxWidth().padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { chatVm.newThread() }, modifier = Modifier.pressScale()) {
+                    IconButton(onClick = { chatVm.newThread() }) {
                         Icon(Icons.Default.Add, contentDescription = "Chat baru")
                     }
                     IconButton(
                         onClick = { showAttachPicker = true },
                         enabled = !generating,
-                        modifier = Modifier.pressScale(),
                     ) {
                         Icon(Icons.Default.AttachFile, contentDescription = "Lampirkan foto, video, atau file")
                     }
@@ -275,7 +276,6 @@ fun ChatScreen(
                     IconButton(
                         onClick = { chatVm.send(input, pendingAttachment); input = ""; pendingAttachment = null },
                         enabled = (input.isNotBlank() || pendingAttachment != null) && !generating,
-                        modifier = Modifier.pressScale(),
                     ) {
                         Icon(Icons.Default.Send, contentDescription = "Kirim")
                     }

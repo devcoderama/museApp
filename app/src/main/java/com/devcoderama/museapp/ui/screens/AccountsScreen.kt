@@ -1,4 +1,7 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package com.devcoderama.museapp.ui.screens
+import androidx.compose.foundation.ExperimentalFoundationApi
 
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
@@ -37,7 +40,6 @@ import com.devcoderama.museapp.data.local.parseCookieText
 import com.devcoderama.museapp.ui.AccountsViewModel
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
-import com.devcoderama.museapp.ui.components.pressScale
 import com.devcoderama.museapp.ui.theme.GlassColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -64,7 +66,6 @@ fun AccountsScreen(vm: AccountsViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp)) {
                 OutlinedButton(
                     onClick = { showAdd = !showAdd },
-                    modifier = Modifier.pressScale(),
                 ) {
                     Text(if (showAdd) "Tutup tambah akun" else "+ Tambah akun")
                 }
@@ -140,9 +141,9 @@ private fun AccountCard(acc: LocalMuseAccount, selected: Boolean, vm: AccountsVi
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { vm.test(acc) }, modifier = Modifier.pressScale()) { Text("Tes sesi") }
-                OutlinedButton(onClick = { vm.refreshQuota(acc) }, modifier = Modifier.pressScale()) { Text("Token") }
-                OutlinedButton(onClick = { vm.delete(acc) }, modifier = Modifier.pressScale()) { Text("Hapus") }
+                OutlinedButton(onClick = { vm.test(acc) }) { Text("Tes sesi") }
+                OutlinedButton(onClick = { vm.refreshQuota(acc) }) { Text("Token") }
+                OutlinedButton(onClick = { vm.delete(acc) }) { Text("Hapus") }
             }
         }
     }
@@ -160,8 +161,8 @@ private fun AddAccountSection(vm: AccountsViewModel, onAdded: () -> Unit) {
     GlassPanel(corner = 18.dp, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { mode = "webview" }, modifier = Modifier.pressScale()) { Text("Login di aplikasi") }
-                OutlinedButton(onClick = { mode = "paste" }, modifier = Modifier.pressScale()) { Text("Tempel cookie") }
+                Button(onClick = { mode = "webview" }) { Text("Login di aplikasi") }
+                OutlinedButton(onClick = { mode = "paste" }) { Text("Tempel cookie") }
             }
             OutlinedTextField(
                 value = label, onValueChange = { label = it },
@@ -228,11 +229,11 @@ private fun AddAccountSection(vm: AccountsViewModel, onAdded: () -> Unit) {
                         vm.addFromCookieText(label.ifBlank { "muse-paste" }, cookieText) { ok ->
                             if (ok) onAdded()
                         }
-                    }, modifier = Modifier.pressScale()) { Text("Impor 1 akun") }
+                    }) { Text("Impor 1 akun") }
                     OutlinedButton(onClick = {
                         vm.addBatch(cookieText)
                         onAdded()
-                    }, modifier = Modifier.pressScale()) { Text("Impor banyak") }
+                    }) { Text("Impor banyak") }
                 }
                 Text(
                     "Impor banyak: satu akun per baris, format \"label | hatch_sess=...; ...\". " +

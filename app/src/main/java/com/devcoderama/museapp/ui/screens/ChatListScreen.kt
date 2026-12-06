@@ -1,5 +1,8 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package com.devcoderama.museapp.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,7 +47,6 @@ import com.devcoderama.museapp.ui.components.Avatar
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
 import com.devcoderama.museapp.ui.components.GroupAvatar
-import com.devcoderama.museapp.ui.components.pressScale
 
 /**
  * Layar utama ala Telegram (lihat screenshot Nekogram user):
@@ -93,7 +95,7 @@ fun ChatListScreen(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = onOpenAccounts, modifier = Modifier.pressScale()) {
+                        IconButton(onClick = onOpenAccounts) {
                             Icon(Icons.Default.Person, contentDescription = "Kelola akun")
                         }
                     }
@@ -158,7 +160,6 @@ fun ChatListScreen(
                     .align(Alignment.BottomEnd)
                     .padding(16.dp)
                     .navigationBarsPadding()
-                    .pressScale(),
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Buat grup")
             }

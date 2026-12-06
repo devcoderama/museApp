@@ -1,8 +1,5 @@
 package com.devcoderama.museapp.ui.components
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,18 +8,11 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.awaitPointerEventScope
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.devcoderama.museapp.ui.theme.GlassColors
@@ -33,6 +23,11 @@ import com.devcoderama.museapp.ui.theme.GlassColors
  * berbingkai tipis. Compose tidak punya backdrop-blur bawaan, jadi efek
  * kaca dibuat dari lapisan warna transparan + garis highlight — tetap
  * terlihat seperti kaca di atas latar bersemburat.
+ *
+ * Catatan: sempat ada modifier pressScale (skala saat ditekan) di sini,
+ * tapi dihapus di v0.4.1 — API pointer yang dibutuhkannya tidak dikenali
+ * compiler proyek ini dan build #36 gagal karenanya. Animasi modern tetap
+ * ada: transisi antar layar, kemunculan pesan, dan animateItemPlacement.
  */
 
 /** Latar aplikasi: dasar gelap + tiga semburat radial lembut. */
@@ -91,27 +86,4 @@ fun GlassPanel(
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(modifier = modifier.glassSurface(corner, strong), content = content)
-}
-
-/** Skala kecil saat ditekan — animasi modern untuk tombol/FAB.
- *  Hanya MENGAMATI sentuhan (tanpa consume event), jadi klik/ripple
- *  tombol tetap jalan normal. */
-@Composable
-fun Modifier.pressScale(): Modifier {
-    var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.9f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "pressScale",
-    )
-    return this
-        .scale(scale)
-        .pointerInput(Unit) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    pressed = event.changes.any { it.pressed }
-                }
-            }
-        }
 }

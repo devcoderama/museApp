@@ -1,4 +1,7 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package com.devcoderama.museapp.ui.screens
+import androidx.compose.foundation.ExperimentalFoundationApi
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,7 +60,6 @@ import com.devcoderama.museapp.ui.components.Avatar
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
 import com.devcoderama.museapp.ui.components.GroupAvatar
-import com.devcoderama.museapp.ui.components.pressScale
 import com.devcoderama.museapp.ui.theme.GlassColors
 
 /**
@@ -117,7 +119,7 @@ fun GroupChatScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onBack, modifier = Modifier.pressScale()) {
+                    IconButton(onClick = onBack) {
                         Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
                     }
                     val memberLabels = group?.memberIds?.mapNotNull { id -> accounts.firstOrNull { it.id == id }?.label } ?: emptyList()
@@ -193,7 +195,6 @@ fun GroupChatScreen(
                     IconButton(
                         onClick = { showAttachPicker = true },
                         enabled = !generating,
-                        modifier = Modifier.pressScale(),
                     ) {
                         Icon(Icons.Default.AttachFile, contentDescription = "Lampirkan foto, video, atau file")
                     }
@@ -208,7 +209,6 @@ fun GroupChatScreen(
                     IconButton(
                         onClick = { chatVm.sendGroup(input, pendingAttachment); input = ""; pendingAttachment = null },
                         enabled = (input.isNotBlank() || pendingAttachment != null) && !generating,
-                        modifier = Modifier.pressScale(),
                     ) {
                         Icon(Icons.Default.Send, contentDescription = "Kirim")
                     }
