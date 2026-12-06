@@ -29,6 +29,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
 /**
@@ -126,23 +127,31 @@ class MuseWebEngine(context: Context) {
         // Jembatan lampiran (v0.4): saat halaman web membuka file picker
         // (karena attachFile() mengklik tombol lampiran composer), serahkan
         // Uri file yang dipilih user di aplikasi — tanpa membuka picker sistem.
+        // P1-2: callback SELALU dipanggil, juga saat tidak ada lampiran yang
+        // menunggu (onReceiveValue(null) = batalkan pilihan) — jangan pernah
+        // return false tanpa callback, WebView bisa hang menunggu jawaban.
         webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(
                 view: WebView?,
                 filePathCallback: ValueCallback<Array<Uri>>,
                 fileChooserParams: FileChooserParams,
             ): Boolean {
-                val uri = pendingAttachment ?: return false
-                pendingAttachment = null
+                val uri = pendingAttachment.getAndSet(null)
                 chooserFired = true
-                filePathCallback.onReceiveValue(arrayOf(uri))
+                filePathCallback.onReceiveValue(uri?.let { arrayOf(it) })
                 return true
             }
         }
     }
 
-    /** Lampiran yang menunggu diserahkan ke file picker web (lihat attachFile). */
-    private var pendingAttachment: Uri? = null
+    /**
+     * Lampiran yang menunggu diserahkan ke file picker web (lihat attachFile).
+     * AtomicReference (P1-2): onShowFileChooser jalan di Main thread sementara
+     * attachFile() menunggu di thread lain — getAndSet / compareAndSet membuat
+     * ambil-dan-bersihkan atomik, jadi Uri tidak bisa diserahkan dua kali
+     * atau tertukar dengan lampiran berikutnya.
+     */
+    private val pendingAttachment = AtomicReference<Uri?>(null)
 
     /**
      * Sekali pakai (P0-4): streamChat() berikutnya tidak me-reset ke
@@ -536,11 +545,22 @@ class MuseWebEngine(context: Context) {
      * False kalau composer web tidak punya tombol lampiran / input file —
      * pemanggil lalu mengirim teks saja dan lampiran tetap tampil lokal di
      * bubble (lihat AttachmentView). Selector web bisa berubah sewaktu-waktu.
+     *
+     * Thread-safety & timeout (P1-2):
+     * - Pending disimpan di AtomicReference; kalau sudah ada lampiran lain
+     *   yang menunggu, panggilan ini ditolak (false) supaya tidak menimpa.
+     * - Kalau picker tidak terpanggil dalam 5 detik (50 x 100ms), pending
+     *   dibersihkan di finally — lampiran basi tidak akan diserahkan ke
+     *   picker berikutnya.
+     * - Kalau coroutine dibatalkan saat menunggu (mis. user tekan Stop),
+     *   finally yang sama membersihkan pending, dan CancellationException
+     *   diteruskan apa adanya (tidak ditelan jadi false).
      */
     suspend fun attachFile(uri: Uri): Boolean {
-        pendingAttachment = uri
+        if (!pendingAttachment.compareAndSet(null, uri)) return false
         chooserFired = false
-        val js = """(function(){
+        try {
+            val js = """(function(){
             var btns=document.querySelectorAll('button,[role="button"]');
             for(var i=0;i<btns.length;i++){
                 var b=btns[i];
@@ -551,13 +571,18 @@ class MuseWebEngine(context: Context) {
             if(inp){inp.click();return 'input';}
             return 'none';
         })()"""
-        evalString(js)
-        repeat(50) {
-            if (chooserFired) return true
-            delay(100)
+            evalString(js)
+            repeat(50) {
+                if (chooserFired) return true
+                delay(100)
+            }
+            return false
+        } finally {
+            // Hanya bersihkan kalau masih Uri kita sendiri: kalau chooser
+            // sudah mengambilnya (getAndSet(null)), compareAndSet gagal
+            // dan tidak mengubah apa-apa — lampiran berikutnya aman.
+            pendingAttachment.compareAndSet(uri, null)
         }
-        pendingAttachment = null
-        return chooserFired
     }
 
     /**

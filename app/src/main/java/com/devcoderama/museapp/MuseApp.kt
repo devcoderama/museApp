@@ -6,6 +6,7 @@ import com.devcoderama.museapp.data.local.AppDatabase
 import com.devcoderama.museapp.data.local.LocalAccountStore
 import com.devcoderama.museapp.data.muse.MuseChatRepository
 import com.devcoderama.museapp.data.muse.MuseWebEngine
+import com.devcoderama.museapp.ui.cleanupAttachmentCache
 
 /**
  * Container manual (tanpa Hilt) — semuanya lokal, tanpa server.
@@ -38,6 +39,9 @@ class MuseApp : Application() {
         accountStore = LocalAccountStore(applicationContext)
         chatRepository = MuseChatRepository(accountStore)
         db = AppDatabase.get(applicationContext)
+        // P1-2: hapus file lampiran di cache yang sudah > 7 hari atau bikin
+        // total cache > 500 MB — best effort, tidak pernah melempar.
+        cleanupAttachmentCache(applicationContext)
         // onCreate jalan di main thread — syarat pembuatan WebView terpenuhi.
         // MuseWebEngine memakai context.applicationContext untuk WebView-nya.
         webEngine = try {

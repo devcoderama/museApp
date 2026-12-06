@@ -4,6 +4,7 @@ package com.devcoderama.museapp.ui.screens
 import androidx.compose.foundation.ExperimentalFoundationApi
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -137,14 +138,22 @@ fun ChatScreen(
         ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
         uri?.let {
-            pendingAttachment = copyToCache(context, it, displayNameOf(context.contentResolver, it))
+            // P1-2: copyToCache melempar AttachmentException kalau file > 50 MB,
+            // tidak bisa dibaca, atau kosong — tampilkan pesannya, jangan crash.
+            runCatching { copyToCache(context, it, displayNameOf(context.contentResolver, it)) }
+                .onSuccess { pendingAttachment = it }
+                .onFailure { Toast.makeText(context, it.message ?: "Gagal melampirkan file", Toast.LENGTH_LONG).show() }
         }
     }
     val fileLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
     ) { uri: Uri? ->
         uri?.let {
-            pendingAttachment = copyToCache(context, it, displayNameOf(context.contentResolver, it))
+            // P1-2: copyToCache melempar AttachmentException kalau file > 50 MB,
+            // tidak bisa dibaca, atau kosong — tampilkan pesannya, jangan crash.
+            runCatching { copyToCache(context, it, displayNameOf(context.contentResolver, it)) }
+                .onSuccess { pendingAttachment = it }
+                .onFailure { Toast.makeText(context, it.message ?: "Gagal melampirkan file", Toast.LENGTH_LONG).show() }
         }
     }
 
