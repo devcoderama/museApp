@@ -406,6 +406,25 @@ class MuseWebEngine(context: Context) {
         parseWebThreadId(webView.url)
     }
 
+    /**
+     * Muat ulang thread web yang sedang terbuka, PAKSA walau URL-nya sama
+     * (berbeda dengan openExistingThread yang melewati reload kalau sudah
+     * di thread itu). Dipakai pemulihan jawaban pertama di streamChat:
+     * kalau DOM WebView basi (socket streaming stall di data lambat)
+     * padahal jawaban sudah ada di server sebagai riwayat, reload
+     * mengambil riwayat lengkap lewat HTTP dan bubble jawaban muncul.
+     * Mengembalikan false kalau tidak sedang di thread web (/thread/new
+     * atau belum ada halaman).
+     */
+    suspend fun reloadCurrentThread(): Boolean {
+        val url = withContext(Dispatchers.Main) { webView.url } ?: return false
+        val id = parseWebThreadId(url) ?: return false
+        withContext(Dispatchers.Main) {
+            webView.loadUrl("https://muse.ai/thread/$id")
+        }
+        return waitReady()
+    }
+
     fun loadHome() {
         checkMain()
         webView.loadUrl("https://muse.ai/")

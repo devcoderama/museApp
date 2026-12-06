@@ -157,6 +157,31 @@ internal class MuseWebStreaming(private val engine: MuseWebEngine) {
     }
 
     /**
+     * Pemulihan jawaban pertama (kasus 2026-12-07): pesan terkirim dan Muse
+     * sudah menjawab di thread web, tapi polling streaming tidak melihat
+     * bubble apa pun selama 40 dtk — WebView ini basi (socket streaming
+     * stall di data lambat) atau halamannya tidak sempat me-render.
+     * Jawaban itu sudah menjadi riwayat di server, jadi muat ulang thread
+     * web aktual dan baca bubble terakhir dari riwayat. Mengembalikan teks
+     * jawaban kalau ketemu dan BUKAN bubble lama sebelum kirim; null kalau
+     * tidak ada / bukan jawaban baru / tidak sedang di thread web.
+     */
+    private suspend fun tryRecoverFirstAnswer(baseCount: Int, baseText: String): String? {
+        currentCoroutineContext().ensureActive()
+        val webId = engine.currentWebThreadId() ?: return null
+        Log.d(TAG, "streamChat: coba pulihkan jawaban dari thread web $webId")
+        if (!engine.reloadCurrentThread()) return null
+        val deadline = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < deadline) {
+            currentCoroutineContext().ensureActive()
+            val (cnt, txt, _) = pollChat()
+            if (txt.isNotBlank() && (cnt > baseCount || txt != baseText)) return txt
+            delay(500)
+        }
+        return null
+    }
+
+    /**
      * Chat streaming: kirim prompt, lalu polling bubble terakhir tiap
      * 120ms (P0-6: dulu 60ms — separuh beban polling, masih cukup halus
      * untuk streaming kata demi kata).
@@ -183,6 +208,13 @@ internal class MuseWebStreaming(private val engine: MuseWebEngine) {
      * Timeout total yang terjadi setelah sebagian jawaban diterima melempar
      * [MuseStreamTimeoutException] yang membawa teks parsial itu, supaya
      * pemanggil tetap bisa menyimpannya ke Room.
+     *
+     * Pemulihan jawaban pertama: kalau 40 dtk berlalu tanpa bubble apa pun,
+     * sebelum melempar timeout aplikasi mencoba sekali memulihkan jawaban
+     * dari thread web ([tryRecoverFirstAnswer]) — pesan bisa saja sudah
+     * terjawab di server sementara WebView ini basi (socket streaming
+     * stall). Kalau ketemu, jawaban itu di-emit dan streaming selesai
+     * normal (plus ID thread web ikut tersimpan oleh pemanggil).
      *
      * Fase (fase streaming) berjalan IDLE -> WAITING_FIRST -> STREAMING ->
      * DONE / TIMEOUT, dan tiap transisi dicatat ke log (tag "MuseWebEngine").
@@ -232,6 +264,17 @@ internal class MuseWebStreaming(private val engine: MuseWebEngine) {
                 // dihormati dan tidak pernah ditelan menjadi error generik.
                 currentCoroutineContext().ensureActive()
                 if (!tracker.gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
+                    // Sebelum menyerah: coba pulihkan jawaban dari thread
+                    // web (sudah jadi riwayat di server) — lihat
+                    // tryRecoverFirstAnswer. Kalau ketemu, streaming
+                    // dianggap selesai normal, bukan timeout.
+                    val recovered = tryRecoverFirstAnswer(baseCount, baseText)
+                    if (recovered != null) {
+                        engine.setStreamPhase(StreamPhase.DONE)
+                        Log.d(TAG, "streamChat: jawaban dipulihkan dari thread web (${recovered.length} karakter)")
+                        emit(recovered)
+                        return@flow
+                    }
                     engine.setStreamPhase(StreamPhase.TIMEOUT)
                     Log.w(TAG, "streamChat: timeout jawaban pertama 40 dtk")
                     throw MuseStreamTimeoutException(
@@ -276,6 +319,13 @@ internal class MuseWebStreaming(private val engine: MuseWebEngine) {
             // Keluar loop = deadline total tercapai tanpa selesai normal.
             engine.setStreamPhase(StreamPhase.TIMEOUT)
             if (!tracker.gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
+                val recovered = tryRecoverFirstAnswer(baseCount, baseText)
+                if (recovered != null) {
+                    engine.setStreamPhase(StreamPhase.DONE)
+                    Log.d(TAG, "streamChat: jawaban dipulihkan dari thread web (${recovered.length} karakter)")
+                    emit(recovered)
+                    return@flow
+                }
                 Log.w(TAG, "streamChat: timeout jawaban pertama 40 dtk")
                 throw MuseStreamTimeoutException(
                     "Timeout menunggu jawaban pertama Muse (40 dtk).", "")
