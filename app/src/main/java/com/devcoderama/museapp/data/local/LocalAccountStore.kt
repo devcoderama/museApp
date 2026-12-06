@@ -23,6 +23,32 @@ import java.util.UUID
  * menentukan masa hidup sesi (±2 hari, tidak diperpanjang oleh pemakaian).
  * Kalau hatch_vml tidak ada expiry-nya, perkirakan import + 2 hari.
  */
+/**
+ * Kuota muse.ai satu akun, dibaca dari panel Settings web (General -> Usage),
+ * port dari muse2api/engine.py quota() / _parse_quota():
+ *   "Free plan / Weekly limit resets on Sep 30 / 1% used /
+ *    Additional tokens / Never expires / 0% used (2B tokens left)"
+ * Semua field nullable: null = belum pernah dicek, tampilkan "—" di UI.
+ */
+@Serializable
+data class AccountQuota(
+    val weeklyUsedPct: Double? = null,
+    val extraTokensLeft: String? = null, // isi "(...)" sesudah "Additional tokens", mis. "2B tokens left"
+    val weeklyReset: String? = null, // mis. "Sep 30"
+    val plan: String? = null,
+    val raw: String = "",
+) {
+    /** Teks ringkas untuk baris daftar chat: "Sisa token: 99% • Reset 30 Sep". */
+    val summary: String
+        get() {
+            val used = weeklyUsedPct
+            val left = if (used != null) "${(100.0 - used).let { if (it == it.toInt().toDouble()) it.toInt().toString() else it.toString() }}%" else null
+            val extra = extraTokensLeft?.let { " + $it" } ?: ""
+            val reset = weeklyReset?.let { " • Reset $it" } ?: ""
+            return if (left != null) "Sisa token: $left$extra$reset" else "Sisa token: —"
+        }
+}
+
 @Serializable
 data class LocalMuseAccount(
     val id: String = UUID.randomUUID().toString().take(12),
@@ -35,7 +61,23 @@ data class LocalMuseAccount(
     val useCount: Int = 0,
     val ok: Boolean? = null, // true=sehat, false=rusak, null=belum dicek
     val note: String = "",
+    val quota: AccountQuota? = null,
+    val quotaUpdatedAt: Long? = null,
 ) {
+    /** Huruf awal untuk avatar lingkaran ala Telegram. */
+    val initial: String get() = label.trim().firstOrNull()?.uppercase() ?: "M"
+    /** Warna avatar deterministik dari label — akun yang sama selalu sama warnanya. */
+    val avatarColorIndex: Int get() = (label.hashCode() and 0x7fffffff) % AVATAR_COLORS.size
+
+    /** Baris bawah nama di daftar chat: sisa token + kedaluwarsa cookie. */
+    val listSubtitle: String
+        get() {
+            val exp = expiresAtMillis?.let {
+                java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
+            } ?: "?"
+            val expMark = if (isExpired) " — KEDALUWARSA" else ""
+            return "${quota?.summary ?: "Sisa token: —"} • Exp $exp$expMark"
+        }
     val expiresAtMillis: Long?
         get() {
             val vml = expires["hatch_vml"]?.takeIf { it > 0 }?.times(1000)
@@ -113,6 +155,12 @@ class LocalAccountStore(context: Context) {
         })
     }
 
+    fun updateQuota(id: String, quota: AccountQuota) {
+        persist(_accounts.value.map {
+            if (it.id == id) it.copy(quota = quota, quotaUpdatedAt = System.currentTimeMillis()) else it
+        })
+    }
+
     fun mark(id: String, ok: Boolean?, note: String = "") {
         persist(_accounts.value.map {
             if (it.id == id) it.copy(ok = ok, note = note.take(200)) else it
@@ -162,3 +210,56 @@ fun parseCookieText(text: String): Map<String, String> {
     }
     return out
 }
+
+/** Palet avatar ala Telegram (ARGB) — dipakai via avatarColorIndex. */
+val AVATAR_COLORS: List<Long> = listOf(
+    0xFF4E9BD8, 0xFF4CAF50, 0xFFE91E63, 0xFFFF9800,
+    0xFF9C27B0, 0xFF00BCD4, 0xFF8BC34A, 0xFFF44336,
+)
+
+/**
+ * Port muse2api/engine.py _parse_quota(): baca teks panel Settings
+ * (General -> Usage). Mencari plan, "Weekly limit resets on ...",
+ * persentase mingguan sebelum baris "Additional tokens", dan sisa token
+ * tambahan di dalam "(...)". Mengembalikan quota kosong (found=false)
+ * kalau tidak ada persentase yang valid.
+ */
+fun parseQuotaText(text: String): AccountQuota {
+    val lines = text.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+    if (lines.isEmpty()) return AccountQuota()
+    val start = lines.indexOfFirst { it.lowercase() in listOf("usage", "用量", "使用量") }.let { if (it >= 0) it + 1 else 0 }
+    val end = lines.indexOfFirst { it.lowercase() in listOf("language", "语言", "語言") }.let { if (it >= 0) it else lines.size }
+    if (start >= end) return AccountQuota(raw = text.take(1000))
+    val use = lines.subList(start, end)
+    if (use.isEmpty()) return AccountQuota(raw = text.take(1000))
+    val plan = use.firstOrNull { Regex(""".{1,60}?(?:\s+plan|計劃|计划|方案)""", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+    val joined = use.joinToString("\n")
+    val reset = Regex("""Weekly limit resets? on ([^\n]+)""", RegexOption.IGNORE_CASE).find(joined)?.groupValues?.getOrNull(1)?.trim()
+    val extraAt = use.indexOfFirst { Regex("""^(?:(?:Additional|Extra)\s+tokens|(?:額外|额外)(?:的)?(?:符元|符記|代幣|代币|令牌|憑證|凭证|tokens))""", RegexOption.IGNORE_CASE).containsMatchIn(it) }.let { if (it >= 0) it else use.size }
+    fun percentage(line: String): Double? {
+        val m = Regex("""(\d+(?:\.\d+)?)\s*%\s*(?:used\b|已(?:使)?用)""", RegexOption.IGNORE_CASE).find(line)
+            ?: Regex("""已(?:使)?用\s*(\d+(?:\.\d+)?)\s*%""").find(line)
+            ?: return null
+        val v = m.groupValues[1].toDoubleOrNull() ?: return null
+        return if (v in 0.0..100.0) v else null
+    }
+    val weeklyUsed = use.subList(0, extraAt).firstNotNullOfOrNull { percentage(it) }
+    var extraLeft: String? = null
+    var extraUsed: Double? = null
+    for (ln in use.subList(extraAt, use.size)) {
+        extraUsed = percentage(ln)
+        if (extraUsed != null) {
+            extraLeft = Regex("""\(([^)]+)\)""").find(ln)?.groupValues?.getOrNull(1)?.trim()
+            break
+        }
+    }
+    if (weeklyUsed == null && extraUsed == null) return AccountQuota(raw = use.joinToString("\n").take(1000))
+    return AccountQuota(
+        weeklyUsedPct = weeklyUsed,
+        extraTokensLeft = extraLeft,
+        weeklyReset = reset,
+        plan = plan,
+        raw = use.joinToString("\n").take(1000),
+    )
+}
+
