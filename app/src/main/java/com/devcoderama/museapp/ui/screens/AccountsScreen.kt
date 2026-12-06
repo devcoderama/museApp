@@ -180,7 +180,11 @@ private fun AddAccountSection(
                 // progress bar yang terlihat, dan cookie diambil otomatis
                 // begitu login berhasil (seperti ekstensi cookie muse2api).
                 Button(
-                    onClick = { onOpenLogin(label) },
+                    // Label kosong membuat segmen route kosong
+                    // ("login_webview/") dan Navigation Compose crash
+                    // karena tidak ada destination yang cocok — jadi isi
+                    // label default dulu bila kosong (v0.3.76 crash di sini).
+                    onClick = { onOpenLogin(label.ifBlank { "muse-${System.currentTimeMillis() % 10000}" }) },
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 ) { Text(s["open_login"]) }
                 Text(

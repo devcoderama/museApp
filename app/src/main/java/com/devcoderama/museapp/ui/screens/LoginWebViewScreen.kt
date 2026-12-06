@@ -240,7 +240,14 @@ fun LoginWebViewScreen(
                             }
                         }
                         webViewRef = this
-                        loadUrl("https://muse.ai/")
+                        // Buka /thread/new, bukan landing page muse.ai:
+                        // halaman chat langsung mengarahkan ke form login
+                        // bila belum login, jadi user tidak terjebak di
+                        // landing page yang tombol loginnya baru muncul
+                        // setelah JS selesai dimuat (di koneksi lambat
+                        // landing itu hanya menampilkan "Pelajari
+                        // selengkapnya" berlama-lama).
+                        loadUrl("https://muse.ai/thread/new")
                     }
                 },
                 onRelease = { webView ->
