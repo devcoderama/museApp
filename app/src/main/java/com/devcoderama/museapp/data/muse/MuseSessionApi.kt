@@ -212,8 +212,16 @@ class MuseSessionApi(
         }
 
         // --- Polling GET /api/session sampai RUNNING atau timeout 60 detik. ---
+        // UNKNOWN yang stabil: VM yang statusnya tidak pernah terkonfirmasi
+        // tetap lolos sebagai ok=true (lihat penjelasan di bawah) — tapi
+        // jangan bakar 60 detik penuh untuk itu. Kalau setelah wake VM
+        // masih UNKNOWN selama 4 polling berturut-turut (~10 dtk), keluar
+        // lebih awal: chat lewat WebView yang akan menghangatkan VM.
+        // (RUNNING/DISABLED yang muncul belakangan tetap menang karena
+        // dicek dulu di tiap polling.)
         val pollDeadline = System.currentTimeMillis() + WAKE_TIMEOUT_MS
         var lastPollError: String? = null
+        var unknownPolls = 0
         while (System.currentTimeMillis() < pollDeadline) {
             delay(WAKE_POLL_INTERVAL_MS)
             try {
@@ -229,6 +237,16 @@ class MuseSessionApi(
                 vmState = pollObj.optString("vm_state", vmState)
                 if (vmState == "RUNNING") return@withContext result(ok = true, wakeOk = true, message = null)
                 if (vmState == "DISABLED") return@withContext result(ok = true, wakeOk = false, message = null)
+                if (vmState == "UNKNOWN") {
+                    if (++unknownPolls >= 4) {
+                        return@withContext result(
+                            ok = true, wakeOk = true,
+                            message = "Sesi valid, tapi status VM tidak diketahui (UNKNOWN) — chat tetap bisa dicoba, halaman muse.ai yang akan menghangatkan VM.",
+                        )
+                    }
+                } else {
+                    unknownPolls = 0
+                }
             } catch (e: MuseAuthException) {
                 // Sesi ditolak di tengah polling — tidak ada gunanya menunggu
                 // lagi. Cookie hasil rotasi yang sudah dipanen tetap kembali.

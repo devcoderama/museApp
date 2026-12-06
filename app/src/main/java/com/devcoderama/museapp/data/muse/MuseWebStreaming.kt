@@ -126,12 +126,14 @@ internal class MuseWebStreaming(private val engine: MuseWebEngine) {
             if (clickSend() == "clicked") return true
             delay(80)
         }
-        // Fallback: Enter di textarea.
+        // Fallback: Enter di textarea (keyCode/which disertakan — sebagian
+        // handler React memeriksa keyCode 13, bukan hanya e.key).
         withContext(Dispatchers.Main) {
             engine.eval("""(function(){var ta=${MuseWebEngine.Dom.TEXTAREA_QUERY};
                 if(!ta)return;ta.focus();
-                ta.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true}));
-                ta.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',bubbles:true}));})()""")
+                var init={key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true};
+                ta.dispatchEvent(new KeyboardEvent('keydown',init));
+                ta.dispatchEvent(new KeyboardEvent('keyup',init));})()""")
         }
         delay(1000)
         val stillThere = engine.evalString("(${MuseWebEngine.Dom.TEXTAREA_QUERY}||{value:''}).value")?.isNotEmpty() ?: true

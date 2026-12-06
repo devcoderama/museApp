@@ -247,17 +247,19 @@ class MuseWebEngine(context: Context) {
         const val STOP_TESTID = """[data-testid="hatch-composer-stop-button"]"""
         const val STOP_ARIA_EN = """button[aria-label*="Stop" i]"""
         const val STOP_ARIA_JA = """button[aria-label*="停止"]"""
+        const val STOP_ARIA_ID = """button[aria-label*="Berhenti" i]"""
         /**
          * Ekspresi JS "tombol Stop" — dipakai pollJs, stopChat(),
          * resetThreadIfNeeded(). Mengembalikan elemen tombol atau null.
          */
         const val STOP_BUTTON_QUERY = """document.querySelector('${STOP_TESTID}')
 ||document.querySelector('${STOP_ARIA_EN}')
-||document.querySelector('${STOP_ARIA_JA}')"""
+||document.querySelector('${STOP_ARIA_JA}')
+||document.querySelector('${STOP_ARIA_ID}')"""
 
         // --- Composer: tombol Kirim ---
         /** Pola aria-label / teks tombol Kirim (sumber regex JS, tanpa /.../i). */
-        const val SEND_LABEL_PATTERN = """^(?:send(?:\\s+message)?|发送(?:消息)?|發送(?:訊息)?|傳送(?:訊息)?|送出)$"""
+        const val SEND_LABEL_PATTERN = """^(?:send(?:\\s+message)?|kirim(?:\\s+pesan)?|发送(?:消息)?|發送(?:訊息)?|傳送(?:訊息)?|送出)$"""
         /** Pola data-testid tombol Kirim (sumber regex JS, tanpa /.../i). */
         const val SEND_TESTID_PATTERN = """^(?:hatch-composer-send-button|composer-send-button|send-button)$"""
         /** Elemen yang tidak boleh dianggap tombol Kirim (closest). */
