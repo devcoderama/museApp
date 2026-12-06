@@ -7,8 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightimport androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,12 +17,13 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -41,7 +41,10 @@ import com.devcoderama.museapp.data.local.LocalMuseAccount
 import com.devcoderama.museapp.ui.AccountsViewModel
 import com.devcoderama.museapp.ui.ChatViewModel
 import com.devcoderama.museapp.ui.components.Avatar
+import com.devcoderama.museapp.ui.components.GlassBackground
+import com.devcoderama.museapp.ui.components.GlassPanel
 import com.devcoderama.museapp.ui.components.GroupAvatar
+import com.devcoderama.museapp.ui.components.pressScale
 
 /**
  * Layar utama ala Telegram (lihat screenshot Nekogram user):
@@ -70,78 +73,94 @@ fun ChatListScreen(
         query.isBlank() || it.title.contains(query, ignoreCase = true)
     }
 
-    Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(onClick = onCreateGroup) {
-                Icon(Icons.Default.Add, contentDescription = "Buat grup")
-            }
-        },
-    ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            // Bar atas: judul + kelola akun
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "museApp",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onOpenAccounts) {
-                    Icon(Icons.Default.Person, contentDescription = "Kelola akun")
+    GlassBackground {
+        androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Bar atas kaca: judul + kelola akun. statusBarsPadding()
+                // supaya tidak tertutup jam status bar (bug v0.3).
+                GlassPanel(
+                    corner = 0.dp,
+                    strong = true,
+                    modifier = Modifier.fillMaxWidth().statusBarsPadding(),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "museApp",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onOpenAccounts, modifier = Modifier.pressScale()) {
+                            Icon(Icons.Default.Person, contentDescription = "Kelola akun")
+                        }
+                    }
                 }
-            }
-            // Pencarian ala Telegram: "Cari Obrolan"
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                placeholder = { Text("Cari Obrolan") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                singleLine = true,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            if (accounts.isEmpty() && groups.isEmpty()) {
-                Text(
-                    "Belum ada akun Muse. Ketuk ikon orang di atas untuk tambah akun, " +
-                        "lalu kembali ke sini untuk chat.",
-                    modifier = Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // Pencarian ala Telegram: "Cari Obrolan"
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    placeholder = { Text("Cari Obrolan") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
                 )
-            }
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                // --- Akun Muse (satu baris per akun) ---
-                items(shownAccounts) { acc ->
-                    val last = threads.firstOrNull { it.accountId == acc.id }
-                    AccountRow(
-                        account = acc,
-                        lastMessage = last?.title,
-                        onClick = { onOpenAccountChat(acc.id) },
+                if (accounts.isEmpty() && groups.isEmpty()) {
+                    Text(
+                        "Belum ada akun Muse. Ketuk ikon orang di atas untuk tambah akun, " +
+                            "lalu kembali ke sini untuk chat.",
+                        modifier = Modifier.padding(16.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                // --- Grup chat antar Muse ---
-                if (shownGroups.isNotEmpty()) {
-                    item {
-                        Text(
-                            "Grup Muse",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
-                        )
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    // --- Akun Muse (satu baris per akun) ---
+                    items(shownAccounts, key = { it.id }) { acc ->
+                        val last = threads.firstOrNull { it.accountId == acc.id }
+                        androidx.compose.foundation.layout.Box(modifier = Modifier.animateItemPlacement()) {
+                            AccountRow(
+                                account = acc,
+                                lastMessage = last?.title,
+                                onClick = { onOpenAccountChat(acc.id) },
+                            )
+                        }
                     }
-                    items(shownGroups) { group ->
-                        GroupRow(
-                            group = group,
-                            memberLabels = group.memberIds.mapNotNull { id ->
-                                accounts.firstOrNull { it.id == id }?.label
-                            },
-                            onClick = { onOpenGroup(group.id) },
-                        )
+                    // --- Grup chat antar Muse ---
+                    if (shownGroups.isNotEmpty()) {
+                        item {
+                            Text(
+                                "Grup Muse",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
+                            )
+                        }
+                        items(shownGroups, key = { it.id }) { group ->
+                            androidx.compose.foundation.layout.Box(modifier = Modifier.animateItemPlacement()) {
+                                GroupRow(
+                                    group = group,
+                                    memberLabels = group.memberIds.mapNotNull { id ->
+                                        accounts.firstOrNull { it.id == id }?.label
+                                    },
+                                    onClick = { onOpenGroup(group.id) },
+                                )
+                            }
+                        }
                     }
                 }
+            }
+            FloatingActionButton(
+                onClick = onCreateGroup,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+                    .navigationBarsPadding()
+                    .pressScale(),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Buat grup")
             }
         }
     }

@@ -95,17 +95,33 @@ class MuseChatRepository(
         }
     }
 
-    fun streamChat(prompt: String): Flow<String> {
+    fun streamChat(prompt: String, attachment: com.devcoderama.museapp.ui.Attachment? = null): Flow<String> {
         val account = currentAccount ?: throw MuseEngineException("Belum ada akun — tambah akun dulu di tab Akun.")
-        return streamChatFor(account, prompt)
+        return streamChatFor(account, prompt, attachment)
     }
 
     /** Chat sebagai akun tertentu (bukan hanya akun terpilih) — dipakai grup. */
-    fun streamChatFor(account: LocalMuseAccount, prompt: String): Flow<String> {
+    fun streamChatFor(
+        account: LocalMuseAccount,
+        prompt: String,
+        attachment: com.devcoderama.museapp.ui.Attachment? = null,
+    ): Flow<String> {
         val eng = engine ?: throw MuseEngineException("Engine WebView belum siap — buka tab Chat dulu.")
         return kotlinx.coroutines.flow.flow {
             if (engineAccountId != account.id) switchTo(account)
-            eng.streamChat(prompt).collect { emit(it) }
+            // Lampiran (v0.4): tempel dulu ke composer web; kalau halaman web
+            // tidak menerima lampiran, kirim teks + catatan supaya Muse tetap
+            // tahu ada file (file-nya tetap tampil lokal di bubble pengirim).
+            val effectivePrompt = if (attachment != null) {
+                val attached = runCatching { eng.attachFile(attachment.uri) }.getOrDefault(false)
+                if (attached) {
+                    prompt.ifBlank { "Tolong tanggapi lampiran ini." }
+                } else {
+                    (prompt.ifBlank { "Saya mengirim lampiran: ${attachment.name}." } +
+                        "\n\n(Catatan: lampiran ${attachment.name} tidak bisa ditempel ke composer web muse.ai, jadi hanya teks ini yang terkirim.)")
+                }
+            } else prompt
+            eng.streamChat(effectivePrompt).collect { emit(it) }
         }
     }
 
@@ -137,7 +153,12 @@ class MuseChatRepository(
      * selesai menjawab (untuk disimpan sebagai pesan grup dengan nama akun).
      * Akun yang gagal menjawab dilewati dengan pesan error sebagai balasan.
      */
-    suspend fun sendToGroup(group: GroupEntity, prompt: String, onReply: suspend (LocalMuseAccount, String) -> Unit) {
+    suspend fun sendToGroup(
+        group: GroupEntity,
+        prompt: String,
+        attachment: com.devcoderama.museapp.ui.Attachment? = null,
+        onReply: suspend (LocalMuseAccount, String) -> Unit,
+    ) {
         val members = group.memberIds.mapNotNull { id ->
             store.accounts.value.firstOrNull { it.id == id && it.enabled }
         }
@@ -145,7 +166,8 @@ class MuseChatRepository(
         for (member in members) {
             val answer = StringBuilder()
             try {
-                streamChatFor(member, prompt).collect { answer.append(it) }
+                // Lampiran ditempel ulang di tiap giliran anggota.
+                streamChatFor(member, prompt, attachment).collect { answer.append(it) }
             } catch (e: Exception) {
                 answer.append("⚠️ ${member.label} gagal menjawab: ${e.message}")
             }

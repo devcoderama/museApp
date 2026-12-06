@@ -1,17 +1,19 @@
 package com.devcoderama.museapp.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 /**
- * Tema ala Telegram (Nekogram di screenshot user): gelap sebagai default,
- * biru Telegram sebagai aksen. Bubble pesan pengguna = biru, jawaban Muse =
- * abu-abu permukaan — sama seperti bubble di ChatScreen.
+ * Tema kaca (glass) ala Telegram — GELAP SELALU.
+ *
+ * Kenapa gelap selalu, bukan ikut sistem? Desain aplikasi ini gelap
+ * (Telegram/Nekogram) dan semua warna kaca dihitung untuk background gelap.
+ * Sebelumnya tema mengikuti sistem: di HP mode terang, teks Compose gelap
+ * tapi background jendela gelap (lihat themes.xml lama) — teks jadi tidak
+ * terbaca. Sekarang pasangan background/teks selalu konsisten.
  */
-private val TelegramDark = darkColorScheme(
+private val GlassDark = darkColorScheme(
     primary = Color(0xFF64B5EF),
     onPrimary = Color(0xFF0E1621),
     primaryContainer = Color(0xFF2B5278),
@@ -22,34 +24,39 @@ private val TelegramDark = darkColorScheme(
     surface = Color(0xFF17212B),
     onSurface = Color(0xFFFFFFFF),
     surfaceVariant = Color(0xFF232E3C),
-    onSurfaceVariant = Color(0xFF7F91A4),
+    onSurfaceVariant = Color(0xFFA8BACB),
     outline = Color(0xFF2B5278),
     error = Color(0xFFEF5350),
 )
 
-private val TelegramLight = lightColorScheme(
-    primary = Color(0xFF5288C1),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFD6E8F7),
-    onPrimaryContainer = Color(0xFF0E1621),
-    secondary = Color(0xFF5288C1),
-    background = Color(0xFFFFFFFF),
-    onBackground = Color(0xFF0E1621),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF0E1621),
-    surfaceVariant = Color(0xFFE7E0EC),
-    onSurfaceVariant = Color(0xFF6B7A8A),
-    outline = Color(0xFFB0BEC5),
-    error = Color(0xFFB3261E),
-)
+/** Warna kaca: permukaan semi-transparan + garis tepi putih tipis. */
+object GlassColors {
+    /** Latar dasar aplikasi (di bawah semua panel kaca). */
+    val base = Color(0xFF0E1621)
+    /** Panel kaca: putih 7% di atas dasar gelap. */
+    val surface = Color(0x12FFFFFF)
+    /** Panel kaca yang sedikit lebih tegas (bar atas, kolom input). */
+    val surfaceStrong = Color(0x1FFFFFFF)
+    /** Bubble pengguna: biru Telegram, sedikit transparan. */
+    val bubbleUser = Color(0xE62B5278)
+    /** Bubble jawaban Muse: kaca abu-abu. */
+    val bubbleMuse = Color(0x1AFFFFFF)
+    /** Garis tepi kaca. */
+    val border = Color(0x1FFFFFFF)
+    /** Garis highlight di tepi atas panel kaca. */
+    val highlight = Color(0x30FFFFFF)
+    /** Teks sekunder di atas kaca. */
+    val textSecondary = Color(0xFFA8BACB)
+    /** Semburat dekoratif di latar (biru Telegram, ungu, teal). */
+    val glowBlue = Color(0xFF2B5278)
+    val glowPurple = Color(0xFF4A2B6B)
+    val glowTeal = Color(0xFF1B4A5A)
+}
 
 @Composable
-fun MuseAppTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit,
-) {
+fun MuseAppTheme(content: @Composable () -> Unit) {
     androidx.compose.material3.MaterialTheme(
-        colorScheme = if (darkTheme) TelegramDark else TelegramLight,
+        colorScheme = GlassDark,
         content = content,
     )
 }

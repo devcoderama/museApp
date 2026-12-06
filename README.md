@@ -6,12 +6,27 @@ cookie akun disimpan terenkripsi di HP, chat dijalankan lewat WebView ke
 `muse.ai` — cara yang sama seperti `muse2api/engine.py`, hanya saja mesinnya
 pindah dari server ke HP.
 
-## Fitur (v0.3 — UI ala Telegram + grup)
+## Fitur (v0.4 — UI kaca + lampiran)
 
+- **UI kaca (glassmorphism) ala UI OS**: latar gelap bersemburat + panel
+  semi-transparan berbingkai tipis di bar atas, kolom input, dan kartu.
+  Tema selalu gelap supaya pasangan background/teks konsisten — ini juga
+  memperbaiki bug v0.3: judul/tombol tertutup jam status bar dan teks
+  sulit dibaca (tiap layar kini memakai `statusBarsPadding()` dan
+  background tema sendiri).
+- **Animasi modern**: transisi antar layar (geser + fade), pesan muncul
+  dengan fade + scale, daftar beranimasi saat berubah, tombol/FAB
+  mengecil saat ditekan.
+- **Kirim foto, video, dan file** di chat 1:1 dan grup (tombol klip di
+  kolom input): foto/video tampil langsung di bubble, file tampil sebagai
+  kartu nama — ketuk untuk dibuka. File disalin ke cache lalu ditempel ke
+  composer web muse.ai lewat `WebChromeClient.onShowFileChooser`; kalau
+  composer web tidak menerima lampiran, teks tetap terkirim dengan catatan
+  dan lampiran tetap terlihat lokal di bubble.
 - **Daftar obrolan ala Telegram**: layar utama menampilkan satu baris per
   akun Muse — avatar lingkaran (huruf awal nama), nama di atas, dan di
   bawah nama: **sisa token + kedaluwarsa cookie**. Ketuk profil/baris untuk
-  membuka chat akun itu. Tema gelap ala Telegram/Nekogram.
+  membuka chat akun itu.
 - **Grup chat antar Muse**: buat grup, tambah anggota satu per satu
   (minimal 2 akun). Pesan ke grup dijawab bergiliran oleh tiap anggota;
   tiap balasan menampilkan **avatar + nama akun** pengirimnya di atas
@@ -59,8 +74,11 @@ Detail lengkap: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 # FAB "+" di daftar obrolan → buat grup, centang anggotanya satu per satu.
 ```
 
-Build lewat CI: setiap push ke `main` membangun APK debug di GitHub Actions
-(lihat `.github/workflows/android.yml`) — unduh dari tab Actions.
+Build lewat CI: setiap push ke `main` membangun APK di GitHub Actions
+(lihat `.github/workflows/android.yml`) dan menerbitkannya ke
+[Releases](https://github.com/devcoderama/museApp/releases) dengan nama
+`museApp-<versi>.apk` — satu file per Release, versinya naik otomatis
+(0.3.`<jumlah commit>`). Unduh file paling atas (Latest), instal di HP.
 
 ## Batasan yang perlu kamu tahu
 
@@ -73,11 +91,12 @@ Build lewat CI: setiap push ke `main` membangun APK debug di GitHub Actions
   Giliran chat bergantian, bukan bersamaan seperti pool server.
 - **Rentan terhadap perubahan UI muse.ai.** Kalau muse.ai mengubah
   selector (`textarea`, `hatch-composer-send-button`,
-  `hatch-chat-groupable-bubble`), engine perlu disesuaikan — semua selector
-  terpusat di `MuseWebEngine.kt`.
-- Gambar/video belum ada layar khusus di v0.2: prompt gambar bisa dikirim
-  lewat chat seperti di web, hasilnya muncul di bubble web (belum diekstrak
-  ke galeri aplikasi).
+  `hatch-chat-groupable-bubble`, tombol lampiran), engine perlu disesuaikan —
+  semua selector terpusat di `MuseWebEngine.kt`.
+- Lampiran ke composer web bergantung pada tombol lampiran web muse.ai:
+  kalau tombolnya tidak ditemukan, file tetap tampil lokal di bubble tapi
+  Muse hanya menerima teks + catatan (lihat `MuseWebEngine.attachFile`).
+  Hasil gambar/video dari jawaban Muse belum diekstrak ke galeri aplikasi.
 
 ## Keamanan
 
@@ -93,6 +112,8 @@ Build lewat CI: setiap push ke `main` membangun APK debug di GitHub Actions
 - [x] Mode lokal: cookie terenkripsi, WebView engine, tes sesi /api/session
 - [x] Multi-akun lokal + pilih akun per chat
 - [x] UI ala Telegram: daftar obrolan, avatar, grup chat antar Muse
+- [x] UI kaca + animasi modern, kirim foto/video/file di chat & grup
+- [x] Release otomatis: satu APK `museApp-<versi>.apk` per versi
 - [x] Sisa token dari panel Settings web (seperti `_QUOTA_*_JS` di engine.py)
 - [ ] Markdown + blok kode di bubble chat
 - [ ] Ekstrak hasil gambar/video dari bubble ke galeri (seperti `_ATT_JS` di engine.py)

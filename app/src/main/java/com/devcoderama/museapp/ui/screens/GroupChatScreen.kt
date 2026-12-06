@@ -1,26 +1,39 @@
 package com.devcoderama.museapp.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,18 +43,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.devcoderama.museapp.data.local.GroupMessageEntity
 import com.devcoderama.museapp.ui.AccountsViewModel
+import com.devcoderama.museapp.ui.Attachment
 import com.devcoderama.museapp.ui.ChatViewModel
+import com.devcoderama.museapp.ui.copyToCache
+import com.devcoderama.museapp.ui.displayNameOf
+import com.devcoderama.museapp.ui.components.AttachmentView
 import com.devcoderama.museapp.ui.components.Avatar
+import com.devcoderama.museapp.ui.components.GlassBackground
+import com.devcoderama.museapp.ui.components.GlassPanel
 import com.devcoderama.museapp.ui.components.GroupAvatar
+import com.devcoderama.museapp.ui.components.pressScale
+import com.devcoderama.museapp.ui.theme.GlassColors
 
 /**
  * Chat grup ala Telegram: tiap balasan Muse menampilkan avatar + nama akun
  * pengirimnya di atas bubble, persis seperti anggota grup di Telegram.
- * Pesan sendiri rata kanan tanpa avatar.
+ * Pesan sendiri rata kanan tanpa avatar. Tema kaca + bisa kirim lampiran.
  */
 @Composable
 fun GroupChatScreen(
@@ -58,70 +80,161 @@ fun GroupChatScreen(
     val replying by chatVm.groupReplying.collectAsState()
     val error by chatVm.error.collectAsState()
     var input by remember { mutableStateOf("") }
+    var pendingAttachment by remember { mutableStateOf<Attachment?>(null) }
+    var showAttachPicker by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val imeVisible = WindowInsets.isImeVisible
+    val context = LocalContext.current
+
+    val mediaLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri: Uri? ->
+        uri?.let {
+            pendingAttachment = copyToCache(context, it, displayNameOf(context.contentResolver, it))
+        }
+    }
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri: Uri? ->
+        uri?.let {
+            pendingAttachment = copyToCache(context, it, displayNameOf(context.contentResolver, it))
+        }
+    }
 
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Bar atas grup: avatar grup + nama + daftar anggota
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
+    GlassBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Bar atas grup kaca: avatar grup + nama + daftar anggota.
+            GlassPanel(
+                corner = 0.dp,
+                strong = true,
+                modifier = Modifier.fillMaxWidth().statusBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.pressScale()) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
+                    }
+                    val memberLabels = group?.memberIds?.mapNotNull { id -> accounts.firstOrNull { it.id == id }?.label } ?: emptyList()
+                    GroupAvatar(memberLabels = memberLabels, size = 40.dp)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(group?.title ?: "Grup", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            memberLabels.joinToString(", "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GlassColors.textSecondary,
+                        )
+                    }
+                }
             }
-            val memberLabels = group?.memberIds?.mapNotNull { id -> accounts.firstOrNull { it.id == id }?.label } ?: emptyList()
-            GroupAvatar(memberLabels = memberLabels, size = 40.dp)
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(group?.title ?: "Grup", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    memberLabels.joinToString(", "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(messages, key = { it.id }) { msg ->
+                    AnimatedMessage(modifier = Modifier.animateItemPlacement()) {
+                        GroupMessageBubble(msg, accounts)
+                    }
+                }
+                if (generating) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.padding(8.dp))
+                            Text(
+                                replying?.let { "$it sedang mengetik…" } ?: "Menunggu jawaban…",
+                                color = GlassColors.textSecondary,
+                            )
+                        }
+                    }
+                }
             }
-        }
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(messages) { msg -> GroupMessageBubble(msg, accounts) }
-            if (generating) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.padding(8.dp))
-                        Text(replying?.let { "$it sedang mengetik…" } ?: "Menunggu jawaban…")
+            error?.let {
+                Text("Error: $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
+            }
+            pendingAttachment?.let { att ->
+                GlassPanel(
+                    corner = 16.dp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.AttachFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            att.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f).padding(start = 8.dp),
+                        )
+                        IconButton(onClick = { pendingAttachment = null }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Hapus lampiran")
+                        }
+                    }
+                }
+            }
+            GlassPanel(
+                corner = 0.dp,
+                strong = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (imeVisible) Modifier.imePadding() else Modifier.navigationBarsPadding()),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = { showAttachPicker = true },
+                        enabled = !generating,
+                        modifier = Modifier.pressScale(),
+                    ) {
+                        Icon(Icons.Default.AttachFile, contentDescription = "Lampirkan foto, video, atau file")
+                    }
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("Tulis pesan ke grup…") },
+                        enabled = !generating,
+                        maxLines = 4,
+                    )
+                    IconButton(
+                        onClick = { chatVm.sendGroup(input, pendingAttachment); input = ""; pendingAttachment = null },
+                        enabled = (input.isNotBlank() || pendingAttachment != null) && !generating,
+                        modifier = Modifier.pressScale(),
+                    ) {
+                        Icon(Icons.Default.Send, contentDescription = "Kirim")
                     }
                 }
             }
         }
-        error?.let {
-            Text("Error: $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Tulis pesan ke grup…") },
-                enabled = !generating,
-                maxLines = 4,
-            )
-            IconButton(
-                onClick = { chatVm.sendGroup(input); input = "" },
-                enabled = input.isNotBlank() && !generating,
-            ) {
-                Icon(Icons.Default.Send, contentDescription = "Kirim")
-            }
-        }
+    }
+
+    if (showAttachPicker) {
+        AlertDialog(
+            onDismissRequest = { showAttachPicker = false },
+            title = { Text("Lampirkan") },
+            text = { Text("Foto atau video dari galeri, atau file apa pun dari HP. Lampiran ditempel ke tiap jawaban anggota grup.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showAttachPicker = false
+                    mediaLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                }) { Text("Foto / Video") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showAttachPicker = false
+                    fileLauncher.launch("*/*")
+                }) { Text("File") }
+            },
+        )
     }
 }
 
@@ -129,12 +242,17 @@ fun GroupChatScreen(
 private fun GroupMessageBubble(msg: GroupMessageEntity, accounts: List<com.devcoderama.museapp.data.local.LocalMuseAccount>) {
     val isUser = msg.role == "user"
     if (isUser) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth(0.92f),
-        ) {
-            Text(msg.content, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            GlassPanel(corner = 18.dp, strong = true, modifier = Modifier.fillMaxWidth(0.88f)) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    msg.attachmentUri?.let { uri ->
+                        AttachmentView(uri = uri, type = msg.attachmentType, name = msg.attachmentName)
+                    }
+                    if (msg.content.isNotBlank()) {
+                        Text(msg.content, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
         }
     } else {
         // Balasan Muse di grup: avatar + nama pengirim di atas bubble (ala Telegram).
@@ -153,11 +271,15 @@ private fun GroupMessageBubble(msg: GroupMessageEntity, accounts: List<com.devco
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = MaterialTheme.shapes.medium,
-                ) {
-                    Text(msg.content, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                GlassPanel(corner = 18.dp) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        msg.attachmentUri?.let { uri ->
+                            AttachmentView(uri = uri, type = msg.attachmentType, name = msg.attachmentName)
+                        }
+                        if (msg.content.isNotBlank()) {
+                            Text(msg.content, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                 }
             }
         }

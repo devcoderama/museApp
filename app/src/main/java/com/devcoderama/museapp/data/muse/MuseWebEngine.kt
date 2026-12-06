@@ -2,8 +2,11 @@ package com.devcoderama.museapp.data.muse
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.os.Looper
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +57,30 @@ class MuseWebEngine(context: Context) {
         settings.databaseEnabled = true
         // Biarkan User-Agent bawaan WebView (Chrome Mobile) — muse.ai mengenalinya.
         webViewClient = WebViewClient()
+        // Jembatan lampiran (v0.4): saat halaman web membuka file picker
+        // (karena attachFile() mengklik tombol lampiran composer), serahkan
+        // Uri file yang dipilih user di aplikasi — tanpa membuka picker sistem.
+        webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                view: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams,
+            ): Boolean {
+                val uri = pendingAttachment ?: return false
+                pendingAttachment = null
+                chooserFired = true
+                filePathCallback.onReceiveValue(arrayOf(uri))
+                return true
+            }
+        }
     }
+
+    /** Lampiran yang menunggu diserahkan ke file picker web (lihat attachFile). */
+    private var pendingAttachment: Uri? = null
+
+    /** true begitu onShowFileChooser terpanggil (tanda tombol lampiran bekerja). */
+    @Volatile
+    private var chooserFired = false
 
     private val cookieManager: CookieManager = CookieManager.getInstance().apply {
         setAcceptCookie(true)
@@ -338,6 +364,38 @@ class MuseWebEngine(context: Context) {
             return bubbleCount>=24;
         })()"""
         return evalString(js) == "true"
+    }
+
+    /**
+     * Tempel satu lampiran ke composer web muse.ai (v0.4).
+     * Klik tombol lampiran (paperclip / "Attach") di composer; begitu halaman
+     * membuka file picker, onShowFileChooser menyerahkan Uri file user.
+     * Mengembalikan true kalau picker web terpanggil (= file diterima halaman).
+     * False kalau composer web tidak punya tombol lampiran / input file —
+     * pemanggil lalu mengirim teks saja dan lampiran tetap tampil lokal di
+     * bubble (lihat AttachmentView). Selector web bisa berubah sewaktu-waktu.
+     */
+    suspend fun attachFile(uri: Uri): Boolean {
+        pendingAttachment = uri
+        chooserFired = false
+        val js = """(function(){
+            var btns=document.querySelectorAll('button,[role="button"]');
+            for(var i=0;i<btns.length;i++){
+                var b=btns[i];
+                var label=((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')+' '+(b.innerText||'')).toLowerCase();
+                if(label.indexOf('attach')>=0||label.indexOf('upload')>=0||label.indexOf('lampirkan')>=0||label.indexOf('file')>=0){b.click();return 'clicked';}
+            }
+            var inp=document.querySelector('input[type=file]');
+            if(inp){inp.click();return 'input';}
+            return 'none';
+        })()"""
+        evalString(js)
+        repeat(50) {
+            if (chooserFired) return true
+            delay(100)
+        }
+        pendingAttachment = null
+        return chooserFired
     }
 
     /**

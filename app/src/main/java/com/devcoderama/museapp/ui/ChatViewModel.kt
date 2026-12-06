@@ -84,19 +84,24 @@ class ChatViewModel(
     }
 
     /** Kirim ke grup: pesan user sekali, lalu tiap anggota Muse menjawab bergiliran. */
-    fun sendGroup(prompt: String) {
+    fun sendGroup(prompt: String, attachment: Attachment? = null) {
         val text = prompt.trim()
         val groupId = _currentGroupId.value ?: return
-        if (text.isEmpty() || _isGenerating.value) return
+        if ((text.isEmpty() && attachment == null) || _isGenerating.value) return
         viewModelScope.launch {
             _isGenerating.value = true
             _error.value = null
             try {
                 val group = db.chatDao().groupById(groupId) ?: return@launch
                 db.chatDao().insertGroupMessage(
-                    GroupMessageEntity(groupId = groupId, senderId = "user", senderLabel = "Kamu", role = "user", content = text),
+                    GroupMessageEntity(
+                        groupId = groupId, senderId = "user", senderLabel = "Kamu", role = "user", content = text,
+                        attachmentUri = attachment?.uri?.toString(),
+                        attachmentType = attachment?.type,
+                        attachmentName = attachment?.name,
+                    ),
                 )
-                repo.sendToGroup(group, text) { member, answer ->
+                repo.sendToGroup(group, text, attachment) { member, answer ->
                     _groupReplying.value = member.label
                     db.chatDao().insertGroupMessage(
                         GroupMessageEntity(groupId = groupId, senderId = member.id, senderLabel = member.label, role = "assistant", content = answer),
@@ -137,9 +142,9 @@ class ChatViewModel(
 
     fun clearError() { _error.value = null }
 
-    fun send(prompt: String) {
+    fun send(prompt: String, attachment: Attachment? = null) {
         val text = prompt.trim()
-        if (text.isEmpty() || _isGenerating.value) return
+        if ((text.isEmpty() && attachment == null) || _isGenerating.value) return
         viewModelScope.launch {
             _isGenerating.value = true
             _error.value = null
@@ -148,7 +153,7 @@ class ChatViewModel(
                 val isNew = _currentThreadId.value == null
                 val threadId = _currentThreadId.value ?: run {
                     val thread = ChatThreadEntity(
-                        title = text.take(40),
+                        title = text.ifBlank { attachment?.name ?: "Lampiran" }.take(40),
                         accountId = store.selectedAccount?.id,
                     )
                     db.chatDao().insertThread(thread)
@@ -157,12 +162,17 @@ class ChatViewModel(
                 }
                 if (isNew) repo.newThread()
                 db.chatDao().insertMessage(
-                    ChatMessageEntity(threadId = threadId, role = "user", content = text),
+                    ChatMessageEntity(
+                        threadId = threadId, role = "user", content = text,
+                        attachmentUri = attachment?.uri?.toString(),
+                        attachmentType = attachment?.type,
+                        attachmentName = attachment?.name,
+                    ),
                 )
                 // Riwayat multi-turn sudah ada di thread web muse.ai — kirim
                 // hanya prompt baru, dan simpan salinannya ke Room untuk dibaca offline.
                 val sb = StringBuilder()
-                repo.streamChat(text).collect { delta ->
+                repo.streamChat(text, attachment).collect { delta ->
                     sb.append(delta)
                     _streamingText.value = sb.toString()
                 }

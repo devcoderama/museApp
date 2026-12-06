@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Tema jendela HARUS gelap dan konsisten dengan tema Compose (kaca gelap).
+         Sebelumnya parent ini tema TERANG platform (Theme.Material) dengan
+         windowLightStatusBar=true dan tanpa windowBackground: di HP yang
+         edge-to-edge (targetSdk 35), background jendela gelap + teks Compose
+         jadi tidak berpasangan — itulah kenapa teks di screenshot terlihat
+         gelap di atas background gelap dan sulit dibaca. Sekarang jendela
+         gelap, ikon status bar terang, dan setiap layar Compose juga
+         menggambar background-nya sendiri dari MaterialTheme. -->
     <style name="Theme.MuseApp" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#0E1621</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:navigationBarColor">#0E1621</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
     </style>
 </resources>

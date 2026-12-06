@@ -64,6 +64,11 @@ data class GroupMessageEntity(
     val senderLabel: String,
     val role: String, // "user" | "assistant"
     val content: String,
+    /** Lampiran (v0.4): Uri konten file di cache aplikasi, atau null. */
+    val attachmentUri: String? = null,
+    /** "image" | "video" | "file" — lihat Attachment.kt */
+    val attachmentType: String? = null,
+    val attachmentName: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
 )
 
@@ -83,6 +88,11 @@ data class ChatMessageEntity(
     val role: String, // "user" | "assistant"
     val content: String,
     val imageUrl: String? = null, // hasil /v1/images/generations, kalau ada
+    /** Lampiran (v0.4): Uri konten file di cache aplikasi, atau null. */
+    val attachmentUri: String? = null,
+    /** "image" | "video" | "file" — lihat Attachment.kt */
+    val attachmentType: String? = null,
+    val attachmentName: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
 )
 
@@ -144,7 +154,7 @@ interface ChatDao {
 
 @Database(
     entities = [ChatThreadEntity::class, ChatMessageEntity::class, GroupEntity::class, GroupMessageEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {

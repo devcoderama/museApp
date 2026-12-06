@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Lampiran chat (v0.4) disalin ke cache/attachments/ lalu dibagikan
+         lewat FileProvider. -->
+    <cache-path name="attachments" path="attachments/" />
+</paths>

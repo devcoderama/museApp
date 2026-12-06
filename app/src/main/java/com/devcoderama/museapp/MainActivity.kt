@@ -3,8 +3,14 @@ package com.devcoderama.museapp
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -31,6 +37,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Edge-to-edge (wajib di targetSdk 35): konten menggambar sampai tepi
+        // layar. Ikon status bar & navigasi dibuat TERANG karena tema kaca
+        // gelap — dan tiap layar menambahkan statusBarsPadding() sendiri
+        // supaya judul/tombol tidak tertutup jam status bar (bug di v0.3).
+        enableEdgeToEdge()
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         val app = application as MuseApp
         setContent {
             MuseAppTheme {
@@ -57,7 +72,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MainNav(chatVm: ChatViewModel, accountsVm: AccountsViewModel, app: MuseApp) {
     val nav = rememberNavController()
-    NavHost(navController = nav, startDestination = "chats") {
+    // Transisi layar modern: geser + fade, ala aplikasi chat masa kini.
+    NavHost(
+        navController = nav,
+        startDestination = "chats",
+        enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+        exitTransition = { slideOutHorizontally(targetOffsetX = { -it / 3 }) + fadeOut() },
+        popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+        popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+    ) {
         composable("chats") {
             ChatListScreen(
                 chatVm = chatVm,
