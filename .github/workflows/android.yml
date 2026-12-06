@@ -1,5 +1,14 @@
 name: Android CI
 
+# Alur otomatis: setiap push ke main -> build APK debug -> APK diunggah
+# ke GitHub Releases dengan versi yang naik sendiri.
+#
+# Versi otomatis: versionCode = jumlah commit di main, versionName =
+# 0.3.<jumlah commit>. Jadi tiap update kode menghasilkan versi baru
+# (mis. 0.3.41 -> 0.3.42) dan Release baru berisi APK debug yang sudah jadi.
+# Checkout memakai fetch-depth: 0 supaya jumlah commit terhitung penuh
+# (checkout dangkal bawaan hanya berisi 1 commit dan jumlahnya jadi 1).
+#
 # Catatan: repo ini belum menyertakan gradle-wrapper.jar, jadi CI memakai
 # Gradle yang diinstal runner (bukan ./gradlew). Kalau nanti wrapper
 # ditambahkan dari Android Studio, ganti langkah build ke ./gradlew.
@@ -25,10 +34,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+      - name: Set auto version
+        run: |
+          COUNT=$(git rev-list --count HEAD)
+          echo "VERSION_CODE=$COUNT" >> $GITHUB_ENV
+          echo "VERSION_NAME=0.3.$COUNT" >> $GITHUB_ENV
+          echo "Versi otomatis: 0.3.$COUNT (code $COUNT)"
       - name: Set up Android SDK
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
@@ -37,25 +54,28 @@ jobs:
         with:
           gradle-version: "8.7"
       - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+        run: gradle assembleDebug -PversionCode=$VERSION_CODE -PversionName=$VERSION_NAME --stacktrace
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: museApp-debug
           path: app/build/outputs/apk/debug/app-debug.apk
-      # Setiap build main yang sukses: simpan APK debug di GitHub
-      # Releases (tag v0.3.0, diperbarui tiap build). Tidak jalan untuk
-      # pull request — hanya push ke main.
-      - name: Publish APK to GitHub Release
+      # Setiap build main yang sukses: simpan APK debug yang sudah jadi
+      # di GitHub Releases, satu Release per versi otomatis. Tidak jalan
+      # untuk pull request — hanya push ke main.
+      - name: Rename APK with version
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: cp app/build/outputs/apk/debug/app-debug.apk "museApp-$VERSION_NAME-debug.apk"
+      - name: Create GitHub Release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.3.0
-          name: museApp v0.3 — UI ala Telegram
+          tag_name: v${{ env.VERSION_NAME }}
+          name: museApp ${{ env.VERSION_NAME }} — UI ala Telegram
           body: |
-            APK debug museApp v0.3 — UI ala Telegram, grup chat antar Muse,
+            APK debug museApp ${{ env.VERSION_NAME }} — UI ala Telegram, grup chat antar Muse,
             sisa token + kedaluwarsa cookie di daftar obrolan.
 
-            File ini diperbarui otomatis setiap build di branch main berhasil.
-            Unduh `app-debug.apk`, instal di HP, lalu login muse.ai di dalam aplikasi.
-          files: app/build/outputs/apk/debug/app-debug.apk
+            Dibuat otomatis dari commit ${{ github.sha }} di branch main.
+            Unduh APK-nya, instal di HP, lalu login muse.ai di dalam aplikasi.
+          files: museApp-${{ env.VERSION_NAME }}-debug.apk
