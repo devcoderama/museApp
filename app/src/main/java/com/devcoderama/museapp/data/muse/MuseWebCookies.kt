@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
@@ -41,10 +42,22 @@ suspend fun clearMuseAiCookies() {
                 "$name=; Domain=.muse.ai; Path=/; Secure; Expires=$expired; Max-Age=0",
             )
             for (cookie in variants) {
-                suspendCancellableCoroutine<Unit> { cont ->
-                    cont.invokeOnCancellation { /* setCookie tak bisa dibatalkan; abaikan callback-nya */ }
-                    manager.setCookie("https://muse.ai", cookie) { _ ->
-                        if (cont.isActive) cont.resume(Unit)
+                // Callback setCookie() umumnya langsung terpanggil, TAPI
+                // ada perangkat/WebView yang callback-nya tidak pernah
+                // datang sebelum ada WebView yang dibuat — dan di layar
+                // login, fungsi ini dipanggil SEBELUM WebView dibuat
+                // (loginReady menunggu fungsi ini selesai). Tanpa batas
+                // waktu, layar login bisa menggantung selamanya di halaman
+                // kosong. Batasi tiap setCookie 1,5 detik: kalau callback
+                // tidak datang, lanjut saja — penghapusan cookie tetap
+                // berjalan di latar belakang (setCookie tidak bisa
+                // dibatalkan) dan flush() di bawah tetap dipanggil.
+                withTimeoutOrNull(1_500) {
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        cont.invokeOnCancellation { /* setCookie tak bisa dibatalkan; abaikan callback-nya */ }
+                        manager.setCookie("https://muse.ai", cookie) { _ ->
+                            if (cont.isActive) cont.resume(Unit)
+                        }
                     }
                 }
             }
