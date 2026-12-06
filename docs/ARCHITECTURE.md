@@ -138,9 +138,10 @@ app/src/main/java/com/devcoderama/museapp/
     local/LocalDb.kt         Room: thread + pesan chat lokal
     local/LocalAccountStore.kt  akun + cookie terenkripsi + parseCookieText
     muse/MuseSessionApi.kt   GET /api/session + POST /api/hatch/vm/wake
+    muse/MuseQuotaApi.kt     POST Server Action kuota (API) + parse Flight
     muse/MuseWebEngine.kt    WebView tersembunyi + API publik engine (fasad, P2-6)
     muse/MuseWebCookies.kt   hapus cookie muse.ai saja (clearMuseAiCookies)
-    muse/MuseWebQuota.kt     baca panel kuota Settings
+    muse/MuseWebQuota.kt     baca panel kuota Settings (fallback DOM kalau API gagal)
     muse/MuseWebAttachments.kt tempel lampiran ke composer web
     muse/MuseWebStreaming.kt kirim prompt + polling + streaming snapshot
     muse/MuseChatRepository.kt  orkestrasi akun + sesi + engine + akses Room

@@ -31,6 +31,7 @@ class MuseChatRepository(
     private val store: LocalAccountStore,
     private val db: AppDatabase,
     private val sessionApi: MuseSessionApi = MuseSessionApi(),
+    private val quotaApi: MuseQuotaApi = MuseQuotaApi(),
 ) {
     var engine: MuseWebEngine? = null
         private set
@@ -279,18 +280,37 @@ class MuseChatRepository(
     }
 
     /**
-     * Baca kuota akun dari panel Settings web muse.ai (port engine.py quota()).
+     * Baca kuota akun — API Server Action dulu, DOM panel sebagai fallback.
+     *
+     * Jalur API (tanpa WebView): POST Server Action ke https://muse.ai/
+     * ([MuseQuotaApi.fetchQuota]) — cepat, tidak butuh halaman siap, dan
+     * tidak butuh switchTo(). Kalau gagal (403 / jaringan / respons tanpa
+     * subscription — mis. muse.ai redeploy dengan action ID baru), jatuh
+     * ke jalur lama: panel Settings web (port engine.py quota()).
      * Hasil disimpan ke store (AccountQuota) dan ditampilkan di daftar chat
      * sebagai "Sisa token: …". Mengembalikan null kalau panel tidak terbaca —
      * UI menampilkan "Sisa token: —" dan tidak menimpa data kuota lama.
      * Throttle: maks 1x per jam per akun, kecuali force=true.
      */
     suspend fun refreshQuota(account: LocalMuseAccount, force: Boolean = false): AccountQuota? {
-        val eng = requireEngine()
         val last = store.accounts.value.firstOrNull { it.id == account.id }?.quotaUpdatedAt ?: 0
         if (!force && System.currentTimeMillis() - last < 60 * 60 * 1000) {
             return store.accounts.value.firstOrNull { it.id == account.id }?.quota
         }
+        // Jalur API dulu — tanpa engine, tanpa switchTo. Cookie hasil
+        // rotasi disimpan seperti di testAccount().
+        val apiRes = quotaApi.fetchQuota(account.cookies)
+        if (apiRes != null) {
+            if (apiRes.cookies != account.cookies || apiRes.expires != account.expires) {
+                store.updateCookies(account.id, apiRes.cookies, apiRes.expires)
+            }
+            if (apiRes.quota.weeklyUsedPct != null || apiRes.quota.extraTokensLeft != null) {
+                store.updateQuota(account.id, apiRes.quota)
+                return apiRes.quota
+            }
+        }
+        // Fallback DOM: butuh engine + akun aktif di WebView.
+        val eng = requireEngine()
         if (engineAccountId != account.id) switchTo(account)
         val raw = eng.readQuotaText() ?: return null
         val quota = parseQuotaText(raw)
