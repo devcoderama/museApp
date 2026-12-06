@@ -379,7 +379,6 @@ fun LoginWebViewScreen(
                     runCatching {
                         webView.stopLoading()
                         webView.webChromeClient = null
-                        webView.webViewClient = null
                         webView.removeAllViews()
                         webView.destroy()
                     }
