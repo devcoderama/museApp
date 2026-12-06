@@ -46,7 +46,9 @@ diubah hanya file itu.
    - *Utama:* WebView login di tab Akun → `CookieManager.getCookie()`
      mengembalikan cookie HttpOnly juga (beda dengan `document.cookie`) →
      simpan lewat `addFromCookies()`. Sebelum login, cookie lama dihapus
-     supaya bisa login akun lain.
+     supaya bisa login akun lain. Link `target=_blank` / `window.open()`
+     dimuat di WebView utama yang sama (injeksi JS, tanpa WebView popup —
+     popup dulu bocor karena tidak pernah di-`destroy()`).
    - *Cadangan:* tempel teks `hatch_sess=...; hatch_vml=...` / JSON,
      atau batch satu akun per baris (`label | cookie...`).
 3. **Ganti akun:** `MuseChatRepository.switchTo()` — renew sesi dulu

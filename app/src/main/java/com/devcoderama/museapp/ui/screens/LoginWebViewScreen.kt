@@ -60,6 +60,10 @@ import com.devcoderama.museapp.ui.i18n.S
  * Alur (sama seperti ekstensi cookie muse2api): user login seperti biasa
  * di halaman muse.ai; begitu cookie hatch_sess terdeteksi di CookieManager,
  * akun langsung disimpan terenkripsi di HP dan layar ini menutup sendiri.
+ *
+ * P1-6: link target=_blank / window.open() dimuat di WebView utama ini
+ * (injeksi JS di onPageFinished), tanpa WebView popup — popup dulu bocor
+ * karena dibuat di onCreateWindow() tapi tidak pernah di-destroy().
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -103,6 +107,61 @@ fun LoginWebViewScreen(
                 else status = "Impor gagal — cek pesan di halaman Akun."
             }
         }
+    }
+
+    // P1-6: link target=_blank / window.open() diarahkan ke WebView utama
+    // yang sama TANPA membuat WebView popup kedua. Dulu onCreateWindow()
+    // membuat `WebView(view.context)` yang tidak pernah dipasang ke
+    // hierarchy dan tidak pernah di-destroy() — tiap klik link login yang
+    // membuka tab baru menyisakan satu WebView + renderer yang bocor.
+    // Injeksi ini (idempotent, dijaga flag di window): ubah semua
+    // <a target="_blank"> yang ada maupun yang ditambahkan belakangan
+    // (MutationObserver, halaman muse.ai adalah SPA React) menjadi
+    // target="_self", dan override window.open() supaya memuat URL di
+    // window yang sama. Navigasi hasil akhirnya tetap lewat
+    // shouldOverrideUrlLoading di bawah (hanya http(s) yang diteruskan,
+    // intent:// / skema aplikasi tetap ditelan), jadi cookie/sesi tetap
+    // terbawa karena CookieManager-nya sama dan tidak ada WebView lain.
+    fun injectBlankTargetFix(view: WebView) {
+        view.evaluateJavascript(
+            """
+            (function() {
+              try {
+                if (window.__museAppBlankFixed) return;
+                window.__museAppBlankFixed = true;
+                function fixLinks(root) {
+                  var links = root.querySelectorAll('a[target="_blank"]');
+                  for (var i = 0; i < links.length; i++) { links[i].target = '_self'; }
+                }
+                function fixNode(node) {
+                  if (node.tagName === 'A') {
+                    if (node.target === '_blank') node.target = '_self';
+                    return;
+                  }
+                  if (node.querySelectorAll) fixLinks(node);
+                }
+                fixLinks(document);
+                if (window.MutationObserver) {
+                  new MutationObserver(function(mutations) {
+                    for (var m = 0; m < mutations.length; m++) {
+                      var nodes = mutations[m].addedNodes;
+                      for (var n = 0; n < nodes.length; n++) {
+                        var node = nodes[n];
+                        if (node.nodeType !== 1) continue;
+                        fixNode(node);
+                      }
+                    }
+                  }).observe(document.documentElement, { childList: true, subtree: true });
+                }
+                window.open = function(url) {
+                  if (url) { window.location.href = url; }
+                  return null;
+                };
+              } catch (e) {}
+            })();
+            """.trimIndent(),
+            null,
+        )
     }
 
     GlassBackground {
@@ -174,29 +233,26 @@ fun LoginWebViewScreen(
                                 loading = newProgress < 100
                             }
 
-                            // Link yang membuka tab baru (target=_blank,
-                            // mis. alur login) dimuat di WebView utama
-                            // ini, bukan tab/aplikasi lain.
+                            // P1-6: JANGAN membuat WebView popup di sini.
+                            // Dulu onCreateWindow() membuat WebView baru
+                            // yang tidak dipasang dan tidak pernah
+                            // di-destroy() — bocor tiap kali ada link
+                            // target=_blank. Sekarang kembalikan false:
+                            // tidak ada window/popup yang dibuat sama
+                            // sekali. Link semacam itu sudah dialihkan
+                            // ke WebView utama oleh injectBlankTargetFix()
+                            // (target="_self" + window.open override di
+                            // onPageFinished). Kalau ada window.open()
+                            // yang lolos dari injeksi itu, gagalnya
+                            // fail-closed (tidak terjadi apa-apa) daripada
+                            // bocor — lebih aman daripada membuat popup
+                            // yang tidak terlacak.
                             override fun onCreateWindow(
                                 view: WebView,
                                 isDialog: Boolean,
                                 isUserGesture: Boolean,
                                 resultMsg: Message,
-                            ): Boolean {
-                                val popup = WebView(view.context)
-                                popup.webViewClient = object : WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(
-                                        v: WebView,
-                                        request: WebResourceRequest,
-                                    ): Boolean {
-                                        view.loadUrl(request.url.toString())
-                                        return true
-                                    }
-                                }
-                                (resultMsg.obj as WebView.WebViewTransport).webView = popup
-                                resultMsg.sendToTarget()
-                                return true
-                            }
+                            ): Boolean = false
                         }
                         webViewClient = object : WebViewClient() {
                             // Semua navigasi http(s) tetap di WebView ini.
@@ -245,6 +301,13 @@ fun LoginWebViewScreen(
 
                             override fun onPageFinished(view: WebView, url: String) {
                                 loading = false
+                                // P1-6: alihkan target=_blank / window.open
+                                // ke WebView ini (tanpa popup). Dijalankan
+                                // di tiap halaman selesai dimuat; flag di
+                                // window membuat injeksi idempotent dan
+                                // MutationObserver menjaga link yang
+                                // dirender belakangan oleh SPA muse.ai.
+                                injectBlankTargetFix(view)
                                 tryExtractCookies()
                             }
 
@@ -270,9 +333,24 @@ fun LoginWebViewScreen(
                         loadUrl("https://muse.ai/thread/new")
                     }
                 },
+                // P1-6: satu-satunya WebView di layar ini dihancurkan di
+                // SEMUA jalur keluar komposisi (tombol kembali, login
+                // berhasil -> onDone(), maupun navigasi lain): AndroidView
+                // memanggil onRelease saat meninggalkan komposisi. Ref
+                // dibersihkan dulu, lalu loading dihentikan, client
+                // dilepas, dan destroy() dipanggil (dijaga runCatching
+                // supaya destroy ganda / view sudah mati tidak crash).
+                // Tidak ada lagi WebView popup yang perlu dibersihkan —
+                // onCreateWindow() di atas tidak pernah membuatnya.
                 onRelease = { webView ->
                     webViewRef = null
-                    webView.destroy()
+                    runCatching {
+                        webView.stopLoading()
+                        webView.webChromeClient = null
+                        webView.webViewClient = null
+                        webView.removeAllViews()
+                        webView.destroy()
+                    }
                 },
                 )
             }
