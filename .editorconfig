@@ -1,0 +1,29 @@
+# EditorConfig proyek museApp (P2-5) — gaya kode Kotlin yang dipakai
+# Android Studio secara native, dan kompatibel dengan ktlint
+# (https://pinterest.github.io/ktlint/ — ktlint membaca .editorconfig).
+# File ini TIDAK mengubah build: tidak ada plugin detekt/ktlint yang
+# ditambahkan ke Gradle (sengaja — lihat docs/DEPENDENCIES.md).
+# Untuk cek gaya secara manual: unduh ktlint CLI resmi lalu jalankan
+# `ktlint --reporter=plain` dari root repo.
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{kt,kts}]
+indent_style = space
+indent_size = 4
+max_line_length = 140
+ij_kotlin_allow_trailing_comma = true
+ij_kotlin_imports_layout = *,java.**,javax.**,kotlin.**,^
+# ktlint: larang wildcard import (kode proyek ini sudah tanpa wildcard).
+ij_kotlin_name_count_to_use_star_import = 999
+ij_kotlin_packages_to_use_import_on_demand = unset
+
+[*.{xml,md}]
+indent_style = space
+indent_size = 2

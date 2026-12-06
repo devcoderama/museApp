@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Konfigurasi Android Lint proyek (P2-5).
+     Lint dijalankan di CI: `.github/workflows/android.yml` menjalankan
+     `./gradlew lint` SEBELUM build release — lint yang error (severity
+     error) menggagalkan build. File ini HANYA berisi penyesuaian yang
+     beralasan; jangan tambahkan ignore sembarangan di sini.
+
+     Aturan yang disengaja:
+     - MissingTranslation -> ignore. Aplikasi ini TIDAK punya string
+       resource sama sekali (lihat app/src/main/res/values/: hanya
+       colors.xml dan themes.xml). Semua teks UI hidup di
+       ui/i18n/Strings.kt dengan peta ID/EN sendiri, dan satu-satunya
+       literal di manifest (android:label="MuseApp") adalah nama produk
+       yang memang tidak diterjemahkan. Check ini tidak bisa menemukan
+       apa pun di proyek ini, jadi dimatikan supaya tidak jadi noise.
+     - Selain itu, semua check lint memakai severity default AGP.
+       Kalau suatu check baru terbukti false-positive untuk codebase
+       ini, tambahkan di sini DENGAN komentar alasan — jangan pakai
+       tools:ignore di kode tanpa alasan yang sama jelasnya. -->
+<lint>
+    <issue id="MissingTranslation" severity="ignore" />
+</lint>
