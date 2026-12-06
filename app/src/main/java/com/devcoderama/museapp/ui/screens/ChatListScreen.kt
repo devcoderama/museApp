@@ -18,11 +18,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,6 +75,9 @@ fun ChatListScreen(
     val groups by chatVm.groups.collectAsState()
     val threads by chatVm.threads.collectAsState()
     var query by remember { mutableStateOf("") }
+    // Menu titik tiga ala WhatsApp: Profil & Pengaturan pindah ke sini,
+    // tombol orang di bar atas dihapus (permintaan user).
+    var menuExpanded by remember { mutableStateOf(false) }
 
     val shownAccounts = accounts.filter {
         query.isBlank() || it.label.contains(query, ignoreCase = true)
@@ -99,11 +106,33 @@ fun ChatListScreen(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Default.Settings, contentDescription = s["settings"])
-                        }
-                        IconButton(onClick = onOpenAccounts) {
-                            Icon(Icons.Default.Person, contentDescription = s["manage_accounts"])
+                        // Tombol titik tiga ala WhatsApp.
+                        androidx.compose.foundation.layout.Box {
+                            IconButton(onClick = { menuExpanded = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = s["settings"])
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                                containerColor = Color(0xFF1E2A38),
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(s["profile"]) },
+                                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onOpenAccounts()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s["settings"]) },
+                                    leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onOpenSettings()
+                                    },
+                                )
+                            }
                         }
                     }
                 }

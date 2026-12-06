@@ -18,6 +18,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,21 +38,18 @@ import com.devcoderama.museapp.ui.i18n.LanguageStore
 import com.devcoderama.museapp.ui.i18n.S
 
 /**
- * Pengaturan: pilihan bahasa aplikasi.
- *
- * Bahasa yang bisa dipilih sekarang: Bahasa Indonesia dan English.
- * Bahasa lain (mis. 日本語, العربية, Español) ditampilkan tapi belum bisa
- * dipilih — ditandai "Segera hadir" sampai terjemahannya ditambahkan ke
- * ui/i18n/Strings.kt.
+ * Pengaturan ala WhatsApp: daftar menu, salah satunya "Bahasa".
+ * Ketuk "Bahasa" -> halaman pilihan bahasa (LanguageSettingsScreen).
  */
 @Composable
 fun SettingsScreen(
     languageStore: LanguageStore,
     onBack: () -> Unit,
+    onOpenLanguage: () -> Unit,
 ) {
     val s = S
     val current by languageStore.language.collectAsState()
-    val comingSoon = listOf("日本語", "العربية", "Español", "Français", "Deutsch")
+    val currentName = LanguageStore.LANGUAGE_NAMES[current] ?: current
 
     GlassBackground {
         Column(
@@ -80,12 +79,93 @@ fun SettingsScreen(
                 }
             }
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(
-                    s["settings_language"],
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
+                GlassPanel(corner = 18.dp, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenLanguage)
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            s["settings_language"],
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            currentName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Default.ChevronRight, contentDescription = null)
+                    }
+                }
+                GlassPanel(corner = 18.dp, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            s["settings_about"],
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            "${s["settings_version"]}: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Halaman pilihan bahasa (dibuka dari Pengaturan -> Bahasa).
+ *
+ * Bahasa yang bisa dipilih sekarang: Bahasa Indonesia dan English.
+ * Bahasa lain (mis. 日本語, العربية, Español) ditampilkan tapi belum bisa
+ * dipilih — ditandai "Segera hadir" sampai terjemahannya ditambahkan ke
+ * ui/i18n/Strings.kt.
+ */
+@Composable
+fun LanguageSettingsScreen(
+    languageStore: LanguageStore,
+    onBack: () -> Unit,
+) {
+    val s = S
+    val current by languageStore.language.collectAsState()
+    val comingSoon = listOf("日本語", "العربية", "Español", "Français", "Deutsch")
+
+    GlassBackground {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState()),
+        ) {
+            GlassPanel(
+                corner = 0.dp,
+                strong = true,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = s["back"])
+                    }
+                    Text(
+                        s["settings_language"],
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 GlassPanel(corner = 18.dp, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(8.dp)) {
                         for ((code, name) in LanguageStore.LANGUAGE_NAMES) {
@@ -113,19 +193,6 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
-                GlassPanel(corner = 18.dp, modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            s["settings_about"],
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            "${s["settings_version"]}: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
-                }
             }
         }
     }

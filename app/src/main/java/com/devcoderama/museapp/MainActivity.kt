@@ -31,6 +31,7 @@ import com.devcoderama.museapp.ui.screens.ChatListScreen
 import com.devcoderama.museapp.ui.screens.ChatScreen
 import com.devcoderama.museapp.ui.screens.CreateGroupScreen
 import com.devcoderama.museapp.ui.screens.GroupChatScreen
+import com.devcoderama.museapp.ui.screens.LanguageSettingsScreen
 import com.devcoderama.museapp.ui.screens.SettingsScreen
 import com.devcoderama.museapp.ui.theme.MuseAppTheme
 
@@ -79,6 +80,8 @@ class MainActivity : ComponentActivity() {
  *   group/{groupId}  -> chat grup antar Muse
  *   create_group     -> buat grup, tambah anggota satu per satu
  *   accounts         -> kelola akun (tambah / tes / token / hapus)
+ *   settings         -> pengaturan (menu Bahasa -> halaman bahasa)
+ *   language         -> pilihan bahasa aplikasi
  */
 @Composable
 private fun MainNav(chatVm: ChatViewModel, accountsVm: AccountsViewModel, app: MuseApp, languageStore: LanguageStore) {
@@ -111,6 +114,13 @@ private fun MainNav(chatVm: ChatViewModel, accountsVm: AccountsViewModel, app: M
         }
         composable("settings") {
             SettingsScreen(
+                languageStore = languageStore,
+                onBack = { nav.popBackStack() },
+                onOpenLanguage = { nav.navigate("language") },
+            )
+        }
+        composable("language") {
+            LanguageSettingsScreen(
                 languageStore = languageStore,
                 onBack = { nav.popBackStack() },
             )

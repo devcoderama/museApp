@@ -106,6 +106,7 @@ private val STRINGS_ID = mapOf(
     "quota_unknown" to "Sisa token: —",
     "quota_reset" to " • Reset %1\$s",
     "quota_exp" to "Exp %1\$s",
+    "profile" to "Profil",
 )
 
 private val STRINGS_EN = mapOf(
@@ -184,4 +185,5 @@ private val STRINGS_EN = mapOf(
     "quota_unknown" to "Tokens left: —",
     "quota_reset" to " • Reset %1\$s",
     "quota_exp" to "Exp %1\$s",
+    "profile" to "Profile",
 )
