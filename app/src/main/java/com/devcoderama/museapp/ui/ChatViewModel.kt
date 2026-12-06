@@ -9,10 +9,12 @@ import com.devcoderama.museapp.data.local.GroupEntity
 import com.devcoderama.museapp.data.local.GroupMessageEntity
 import com.devcoderama.museapp.data.local.LocalAccountStore
 import com.devcoderama.museapp.data.muse.MuseChatRepository
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -138,7 +140,10 @@ class ChatViewModel(
         }
     }
 
-    fun messages(threadId: String) = db.chatDao().messages(threadId)
+    fun messages(threadId: String?): Flow<List<ChatMessageEntity>> =
+        // threadId null (belum ada thread dipilih) -> flow kosong yang stabil,
+        // supaya pemanggil bisa collectAsState tanpa if/else (P0-5).
+        threadId?.let { db.chatDao().messages(it) } ?: flowOf(emptyList())
 
     fun clearError() { _error.value = null }
 

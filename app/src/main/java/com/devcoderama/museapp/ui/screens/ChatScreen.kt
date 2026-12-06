@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.AlertDialog
@@ -46,9 +48,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +73,7 @@ import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
 import com.devcoderama.museapp.ui.i18n.S
 import com.devcoderama.museapp.ui.theme.GlassColors
+import kotlinx.coroutines.launch
 
 @Composable
 fun ChatScreen(
@@ -94,17 +99,36 @@ fun ChatScreen(
     val context = LocalContext.current
     val engineWebView = repo.engine?.webView
 
-    val messages by if (currentId != null) {
-        chatVm.messages(currentId!!).collectAsState(initial = emptyList())
-    } else {
-        remember { mutableStateOf(emptyList<ChatMessageEntity>()) }
-    }
+    // Satu flow yang stabil, di-collect tanpa syarat (P0-5): messages(null)
+    // mengembalikan flow kosong, jadi tidak ada lagi collectAsState di
+    // dalam if/else yang melanggar aturan hook Compose.
+    val messages by chatVm.messages(currentId).collectAsState(initial = emptyList())
     var input by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<Attachment?>(null) }
     var showAttachPicker by remember { mutableStateOf(false) }
     val s = S
     val listState = rememberLazyListState()
     val imeVisible = WindowInsets.isImeVisible
+    val scope = rememberCoroutineScope()
+    // Jumlah item di LazyColumn pesan: pesan Room + 1 item bubble streaming
+    // (saat ada) + 1 item spinner (saat generating tapi belum ada streaming).
+    val totalItems = messages.size +
+        (if (streaming.isNotEmpty()) 1 else 0) +
+        (if (generating && streaming.isEmpty()) 1 else 0)
+    // Indeks terakhir yang terlihat di layar. derivedStateOf supaya
+    // pembacaan layoutInfo tidak memicu recomposition di tiap frame scroll.
+    val lastVisibleIndex by remember {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+    }
+    // "Dekat bawah" = 3 item terakhir terlihat (toleransi 3 item sebelum
+    // item terakhir). Daftar kosong dianggap di bawah.
+    val isNearBottom = totalItems == 0 || (lastVisibleIndex ?: -1) >= totalItems - 4
+    // Tombol "ke bawah" hanya muncul saat user jauh dari bawah.
+    val showScrollDown = currentId != null && totalItems > 0 && !isNearBottom
+    // Thread yang sudah sekali dilompat ke bawah saat dibuka. Direset
+    // saat tidak ada thread dipilih, jadi membuka thread — termasuk
+    // thread yang sama setelah ditutup — selalu mulai dari pesan terbaru.
+    var scrolledThreadId by remember { mutableStateOf<String?>(null) }
 
     // Pemilih lampiran: foto/video (photo picker sistem) atau file apa pun.
     val mediaLauncher = rememberLauncherForActivityResult(
@@ -122,9 +146,27 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(messages.size, streaming) {
-        if (messages.isNotEmpty() || streaming.isNotEmpty()) {
-            listState.animateScrollToItem(maxOf(0, messages.size - 1))
+    // Auto-scroll hanya kalau user sudah di dekat bawah (P0-5). Kalau user
+    // sedang scroll ke atas membaca pesan lama, posisi scroll dibiarkan —
+    // delta streaming tiap 60ms tidak lagi menarik layar paksa ke bawah.
+    // Target scroll = totalItems - 1: saat streaming aktif, item streaming
+    // adalah item tambahan setelah messages, jadi targetnya messages.size
+    // (bukan messages.size - 1).
+    LaunchedEffect(currentId, messages.size, streaming) {
+        if (currentId == null) {
+            scrolledThreadId = null
+            return@LaunchedEffect
+        }
+        if (messages.isEmpty() && streaming.isEmpty()) return@LaunchedEffect
+        // Thread baru dibuka: lompat langsung ke bawah sekali (tanpa animasi),
+        // begitu pesannya termuat — tidak tergantung posisi scroll sebelumnya.
+        if (scrolledThreadId != currentId) {
+            listState.scrollToItem(maxOf(0, totalItems - 1))
+            scrolledThreadId = currentId
+            return@LaunchedEffect
+        }
+        if (isNearBottom) {
+            listState.animateScrollToItem(maxOf(0, totalItems - 1))
         }
     }
 
@@ -197,23 +239,46 @@ fun ChatScreen(
                     }
                 }
             } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(messages, key = { it.id }) { msg ->
-                        AnimatedMessage(modifier = Modifier.animateItemPlacement()) { MessageBubble(msg) }
-                    }
-                    if (streaming.isNotEmpty()) {
-                        item {
-                            MessageBubble(
-                                ChatMessageEntity(role = "assistant", content = streaming, threadId = currentId!!),
-                            )
+                // Box agar tombol "ke bawah" bisa mengambang di atas daftar pesan.
+                Box(modifier = Modifier.weight(1f)) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(messages, key = { it.id }) { msg ->
+                            AnimatedMessage(modifier = Modifier.animateItemPlacement()) { MessageBubble(msg) }
+                        }
+                        if (streaming.isNotEmpty()) {
+                            item {
+                                MessageBubble(
+                                    ChatMessageEntity(role = "assistant", content = streaming, threadId = currentId!!),
+                                )
+                            }
+                        }
+                        if (generating && streaming.isEmpty()) {
+                            item { CircularProgressIndicator(modifier = Modifier.padding(8.dp)) }
                         }
                     }
-                    if (generating && streaming.isEmpty()) {
-                        item { CircularProgressIndicator(modifier = Modifier.padding(8.dp)) }
+                    // Tombol "↓ ke bawah" (P0-5): muncul hanya saat user jauh
+                    // dari bawah, supaya bisa kembali ke pesan terbaru tanpa
+                    // harus scroll manual. Warna kaca, mengikuti tema gelap.
+                    if (showScrollDown) {
+                        SmallFloatingActionButton(
+                            onClick = {
+                                scope.launch {
+                                    listState.animateScrollToItem(maxOf(0, totalItems - 1))
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.BottomEnd)
+                                .padding(end = 8.dp, bottom = 8.dp),
+                            containerColor = GlassColors.surfaceStrong,
+                        ) {
+                            Icon(
+                                Icons.Default.KeyboardArrowDown,
+                                contentDescription = s["scroll_to_bottom"],
+                            )
+                        }
                     }
                 }
             }
