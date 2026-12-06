@@ -70,9 +70,15 @@ diubah hanya file itu.
   Thread lama di daftar aplikasi hanya membuka salinan Room-nya; melanjutkan
   percakapan web yang lama dari thread itu belum didukung (thread web selalu
   dimulai baru saat ganti thread lokal — dicatat sebagai keterbatasan).
-- Streaming: `MuseWebEngine.streamChat()` — polling 60ms, emit delta,
-  selesai kalau tombol Stop hilang + teks stabil 3x polling, atau timeout
-  300 dtk / 40 dtk tanpa token pertama. Error `Still sending` /
+- Streaming: `MuseWebEngine.streamChat()` — polling 60ms, emit snapshot
+  lengkap jawaban (konsumen mengganti teks, bukan menempel delta, supaya
+  revisi jawaban Muse tidak tampil dua kali). Selesai kalau teks stabil
+  >= 15 polling DAN >= 1 dtk tanpa token baru dengan tombol Stop sudah
+  hilang (atau stabil 80 polling walau Stop masih tampil = macet).
+  Dua timeout terpisah: jawaban pertama 40 dtk, total 300 dtk — timeout
+  total membawa teks parsial supaya tetap tersimpan di Room. Fase
+  streaming (IDLE / WAITING_FIRST / STREAMING / DONE / TIMEOUT) tersedia
+  di `MuseWebEngine.streamPhase` dan dicatat ke log. Error `Still sending` /
   `Connecting...` >14 dtk dilaporkan sebagai timeout VM.
 
 ## Komponen aplikasi

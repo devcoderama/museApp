@@ -9,6 +9,8 @@ import com.devcoderama.museapp.data.local.GroupEntity
 import com.devcoderama.museapp.data.local.GroupMessageEntity
 import com.devcoderama.museapp.data.local.LocalAccountStore
 import com.devcoderama.museapp.data.muse.MuseChatRepository
+import com.devcoderama.museapp.data.muse.MuseStreamTimeoutException
+import com.devcoderama.museapp.data.muse.StreamPhase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -125,6 +127,9 @@ class ChatViewModel(
     private val _streamingText = MutableStateFlow("")
     val streamingText: StateFlow<String> = _streamingText.asStateFlow()
 
+    /** Fase streaming engine (P0-3) — dibaca layar untuk status/log. */
+    val streamPhase: StateFlow<StreamPhase> get() = repo.streamPhase
+
     private val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
 
@@ -176,10 +181,14 @@ class ChatViewModel(
                 )
                 // Riwayat multi-turn sudah ada di thread web muse.ai — kirim
                 // hanya prompt baru, dan simpan salinannya ke Room untuk dibaca offline.
+                // streamChat meng-emit snapshot lengkap jawaban (P0-3):
+                // ganti teks streaming, jangan ditempel — kalau tidak,
+                // revisi jawaban Muse akan tampil dua kali di bubble.
                 val sb = StringBuilder()
-                repo.streamChat(text, attachment).collect { delta ->
-                    sb.append(delta)
-                    _streamingText.value = sb.toString()
+                repo.streamChat(text, attachment).collect { fullText ->
+                    sb.setLength(0)
+                    sb.append(fullText)
+                    _streamingText.value = fullText
                 }
                 val answer = sb.toString()
                 if (answer.isNotBlank()) {
@@ -189,6 +198,16 @@ class ChatViewModel(
                 }
                 db.chatDao().touchThread(threadId)
             } catch (e: Exception) {
+                // Timeout total (P0-3): jawaban parsial tetap disimpan ke
+                // Room, jangan dibuang — user tetap bisa membacanya.
+                val partial = (e as? MuseStreamTimeoutException)?.partialText.orEmpty()
+                val tid = _currentThreadId.value
+                if (partial.isNotBlank() && tid != null) {
+                    db.chatDao().insertMessage(
+                        ChatMessageEntity(threadId = tid, role = "assistant", content = partial),
+                    )
+                    db.chatDao().touchThread(tid)
+                }
                 _error.value = e.message ?: "Chat gagal"
             } finally {
                 _isGenerating.value = false

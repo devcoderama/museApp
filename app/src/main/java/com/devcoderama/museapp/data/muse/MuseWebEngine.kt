@@ -4,16 +4,22 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.os.Looper
+import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -70,6 +76,22 @@ suspend fun clearMuseAiCookies() {
 class MuseEngineException(message: String) : RuntimeException(message)
 
 /**
+ * Timeout streaming yang terjadi setelah sebagian jawaban diterima.
+ * [partialText] adalah teks lengkap jawaban sejauh ini — pemanggil WAJIB
+ * menyimpannya ke Room sebelum menampilkan error (lihat P0-3), jangan dibuang.
+ */
+class MuseStreamTimeoutException(message: String, val partialText: String) : MuseEngineException(message)
+
+/** Fase streaming jawaban Muse — untuk log dan state UI, bukan sekadar error string. */
+enum class StreamPhase {
+    IDLE,          // belum / tidak sedang streaming
+    WAITING_FIRST, // prompt terkirim, menunggu token pertama
+    STREAMING,     // token sudah mengalir
+    DONE,          // selesai normal (teks stabil + tombol Stop hilang)
+    TIMEOUT,       // jawaban pertama 40 dtk atau total 300 dtk tercapai
+}
+
+/**
  * Mesin chat lokal: WebView tersembunyi yang menjalankan muse.ai persis
  * seperti MuseEngine di muse2api/engine.py — hanya saja di HP, bukan di server.
  *
@@ -124,6 +146,10 @@ class MuseWebEngine(context: Context) {
     /** true begitu onShowFileChooser terpanggil (tanda tombol lampiran bekerja). */
     @Volatile
     private var chooserFired = false
+
+    /** Fase streaming saat ini — diobservasi repository / ViewModel / UI. */
+    private val _streamPhase = MutableStateFlow(StreamPhase.IDLE)
+    val streamPhase: StateFlow<StreamPhase> = _streamPhase.asStateFlow()
 
     private val cookieManager: CookieManager = CookieManager.getInstance().apply {
         setAcceptCookie(true)
@@ -471,15 +497,38 @@ class MuseWebEngine(context: Context) {
      * Chat streaming: kirim prompt, lalu polling bubble terakhir tiap
      * 120ms (P0-6: dulu 60ms — separuh beban polling, masih cukup halus
      * untuk streaming kata demi kata).
-     * Emit hanya delta teks baru. Selesai kalau tombol Stop hilang + teks
-     * stabil 3x polling, atau timeout.
+     *
+     * Kontrak aliran (diubah P0-3): tiap emit adalah TEKS LENGKAP jawaban
+     * sejauh ini (snapshot), BUKAN delta. Konsumen harus MENGGANTI teks
+     * streaming dengan nilai emit terbaru, bukan menempelkannya — Muse bisa
+     * merevisi bagian awal jawabannya, dan delta berbasis prefix
+     * (`cur.substring(sent.length)`) akan menduplikasi teks di UI saat
+     * revisi itu terjadi. Bubble lama sebelum kirim diabaikan lewat
+     * baseCount/baseText dari [pollChat] sebelum [sendPrompt].
+     *
+     * Selesai kalau teks tidak berubah selama >= 15 polling berturut-turut
+     * (~1,8 dtk pada polling 120ms) DAN >= 1 dtk sejak token terakhir,
+     * dengan tombol Stop sudah hilang. Kalau tombol Stop masih tampil
+     * padahal teks diam 80 polling (~9,6 dtk), dianggap macet dan selesai
+     * juga — jangan gantung.
+     *
+     * Dua timeout terpisah, masing-masing dengan deadline sendiri:
+     * - jawaban pertama: 40 dtk sejak kirim -> "Timeout menunggu jawaban
+     *   pertama Muse (40 dtk)."
+     * - total: [timeoutSec] (default 300 dtk) sejak kirim -> "Timeout total
+     *   300 detik." (pesan memakai nilai [timeoutSec] yang dipakai).
+     * Timeout total yang terjadi setelah sebagian jawaban diterima melempar
+     * [MuseStreamTimeoutException] yang membawa teks parsial itu, supaya
+     * pemanggil tetap bisa menyimpannya ke Room.
+     *
+     * Fase ([streamPhase]) berjalan IDLE -> WAITING_FIRST -> STREAMING ->
+     * DONE / TIMEOUT, dan tiap transisi dicatat ke log (tag "MuseWebEngine").
      *
      * P0-6: flow ini jalan di Dispatchers.Default, BUKAN Main — dulu
      * .flowOn(Dispatchers.Main) memaksa seluruh loop polling + delay ke
      * Main thread. evaluateJavascript tetap dipanggil di Main di dalam
      * eval() (syarat WebView), tapi loop, delay, dan olah teks kini di
      * luar Main, jadi input dan scroll tetap responsif saat streaming.
-     * Ambang stabil 3x dan timeout TIDAK diubah di sini — itu milik P0-3.
      */
     fun streamChat(prompt: String, timeoutSec: Int = 300): Flow<String> = flow {
         if (!waitReady()) throw MuseEngineException("Halaman muse.ai tidak siap (textarea tidak muncul) — cek login / jaringan.")
@@ -491,38 +540,91 @@ class MuseWebEngine(context: Context) {
         val (baseCount, baseText, _) = pollChat()
         if (!sendPrompt(prompt)) throw MuseEngineException("Pesan tidak terkirim (tombol Send tidak merespons).")
         val sentAt = System.currentTimeMillis()
-        val deadline = sentAt + timeoutSec * 1000L
-        var sent = ""
-        var last: String? = null
+        val firstAnswerDeadline = sentAt + FIRST_ANSWER_TIMEOUT_MS
+        val totalDeadline = sentAt + timeoutSec * 1000L
+        Log.d(TAG, "streamChat: menunggu jawaban pertama (timeout pertama 40 dtk, total ${timeoutSec} dtk)")
+        _streamPhase.value = StreamPhase.WAITING_FIRST
+        var lastEmitted: String? = null
         var stable = 0
+        var lastChangeAt = sentAt
         var gotFirst = false
-        while (System.currentTimeMillis() < deadline) {
-            delay(120)
-            val (cnt, cur, hasStop) = pollChat()
-            if (cur.isEmpty() || (cnt <= baseCount && cur == baseText)) {
-                if (System.currentTimeMillis() - sentAt > 14_000) {
-                    val tail = evalString("document.body.innerText.slice(-500)") ?: ""
-                    if ("Still sending" in tail || "Connecting..." in tail) {
-                        throw MuseEngineException("Cloud VM muse.ai timeout (Still sending).")
+        try {
+            while (System.currentTimeMillis() < totalDeadline) {
+                if (!gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
+                    _streamPhase.value = StreamPhase.TIMEOUT
+                    Log.w(TAG, "streamChat: timeout jawaban pertama 40 dtk")
+                    throw MuseStreamTimeoutException(
+                        "Timeout menunggu jawaban pertama Muse (40 dtk).", lastEmitted.orEmpty())
+                }
+                delay(120)
+                val (cnt, cur, hasStop) = pollChat()
+                if (cur.isEmpty() || (cnt <= baseCount && cur == baseText)) {
+                    // Bubble lama / belum ada jawaban baru — abaikan.
+                    if (System.currentTimeMillis() - sentAt > 14_000) {
+                        val tail = evalString("document.body.innerText.slice(-500)") ?: ""
+                        if ("Still sending" in tail || "Connecting..." in tail) {
+                            _streamPhase.value = StreamPhase.TIMEOUT
+                            Log.w(TAG, "streamChat: Cloud VM muse.ai timeout (Still sending)")
+                            throw MuseEngineException("Cloud VM muse.ai timeout (Still sending).")
+                        }
+                    }
+                    continue
+                }
+                if (cur != lastEmitted) {
+                    // Teks berubah (termasuk kalau Muse merevisi jawaban):
+                    // emit snapshot lengkap — konsumen mengganti, bukan menempel.
+                    lastEmitted = cur
+                    stable = 0
+                    lastChangeAt = System.currentTimeMillis()
+                    if (!gotFirst) {
+                        gotFirst = true
+                        _streamPhase.value = StreamPhase.STREAMING
+                        Log.d(TAG, "streamChat: streaming dimulai")
+                    }
+                    emit(cur)
+                } else {
+                    stable++
+                    val idleMs = System.currentTimeMillis() - lastChangeAt
+                    val stopGoneFinished = !hasStop && stable >= STABLE_POLLS_TO_FINISH && idleMs >= STABLE_MS_TO_FINISH
+                    val stopStuckFinished = hasStop && stable >= STABLE_POLLS_WITH_STOP
+                    if (stopGoneFinished || stopStuckFinished) {
+                        _streamPhase.value = StreamPhase.DONE
+                        Log.d(TAG, "streamChat: selesai (stabil $stable polling, ${idleMs}ms tanpa token baru, stop=$hasStop)")
+                        return@flow
                     }
                 }
-                continue
             }
-            val delta = if (cur.startsWith(sent)) cur.substring(sent.length) else cur
-            if (delta.isNotEmpty()) {
-                sent = cur
-                last = cur
-                stable = 0
-                gotFirst = true
-                emit(delta)
-            } else if (cur == last) {
-                stable++
-                if (!hasStop && stable >= 3) return@flow
-                if (hasStop && stable >= 80) return@flow
+            // Keluar loop = deadline total tercapai tanpa selesai normal.
+            _streamPhase.value = StreamPhase.TIMEOUT
+            if (!gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
+                Log.w(TAG, "streamChat: timeout jawaban pertama 40 dtk")
+                throw MuseStreamTimeoutException(
+                    "Timeout menunggu jawaban pertama Muse (40 dtk).", "")
+            }
+            Log.w(TAG, "streamChat: timeout total ${timeoutSec} dtk (parsial ${lastEmitted?.length ?: 0} karakter)")
+            throw MuseStreamTimeoutException(
+                "Timeout total $timeoutSec detik.", lastEmitted.orEmpty())
+        } finally {
+            // Dibatalkan (mis. tombol Stop P0-2): jangan biarkan fase
+            // menggantung di WAITING_FIRST / STREAMING.
+            if (!currentCoroutineContext().isActive) {
+                _streamPhase.value = StreamPhase.IDLE
+                Log.d(TAG, "streamChat: dibatalkan, fase kembali IDLE")
             }
         }
-        if (!gotFirst) throw MuseEngineException("Timeout menunggu jawaban pertama Muse (40 dtk).")
     }.flowOn(Dispatchers.Default)
+
+    companion object {
+        private const val TAG = "MuseWebEngine"
+        /** Timeout jawaban pertama (P0-3): 40 dtk sejak prompt terkirim. */
+        private const val FIRST_ANSWER_TIMEOUT_MS = 40_000L
+        /** Minimal polling stabil berturut-turut sebelum dianggap selesai. */
+        private const val STABLE_POLLS_TO_FINISH = 15
+        /** Minimal jeda tanpa token baru sebelum dianggap selesai. */
+        private const val STABLE_MS_TO_FINISH = 1_000L
+        /** Stabil selama ini dengan tombol Stop masih tampil = macet, selesaikan. */
+        private const val STABLE_POLLS_WITH_STOP = 80
+    }
 
     fun destroy() {
         runCatching {

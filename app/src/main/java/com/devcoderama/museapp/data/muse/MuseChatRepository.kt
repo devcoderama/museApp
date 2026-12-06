@@ -6,6 +6,8 @@ import com.devcoderama.museapp.data.local.LocalAccountStore
 import com.devcoderama.museapp.data.local.LocalMuseAccount
 import com.devcoderama.museapp.data.local.parseQuotaText
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Orkestrasi chat lokal: akun (cookie terenkripsi) + sesi HTTP + WebView.
@@ -24,6 +26,13 @@ class MuseChatRepository(
 ) {
     var engine: MuseWebEngine? = null
         private set
+
+    /**
+     * Fase streaming engine saat ini (P0-3: WAITING_FIRST / STREAMING /
+     * DONE / TIMEOUT). Kalau engine belum di-attach, fasenya IDLE.
+     */
+    private val idlePhase = MutableStateFlow(StreamPhase.IDLE)
+    val streamPhase: StateFlow<StreamPhase> get() = engine?.streamPhase ?: idlePhase
 
     private var engineAccountId: String? = null
     private var lastRenewAt: Map<String, Long> = emptyMap()
@@ -127,6 +136,8 @@ class MuseChatRepository(
                         "\n\n(Catatan: lampiran ${attachment.name} tidak bisa ditempel ke composer web muse.ai, jadi hanya teks ini yang terkirim.)")
                 }
             } else prompt
+            // Snapshot lengkap dari engine diteruskan apa adanya (P0-3) —
+            // konsumen akhir yang mengganti teks streaming, bukan menempel.
             eng.streamChat(effectivePrompt).collect { emit(it) }
         }
     }
@@ -170,10 +181,16 @@ class MuseChatRepository(
         }
         if (members.isEmpty()) throw MuseEngineException("Grup ini tidak punya anggota aktif.")
         for (member in members) {
+            // streamChatFor meng-emit snapshot lengkap jawaban (P0-3):
+            // ganti isi jawaban, jangan ditempel — kalau tidak, revisi
+            // jawaban Muse akan tampil dua kali.
             val answer = StringBuilder()
             try {
                 // Lampiran ditempel ulang di tiap giliran anggota.
-                streamChatFor(member, prompt, attachment).collect { answer.append(it) }
+                streamChatFor(member, prompt, attachment).collect {
+                    answer.setLength(0)
+                    answer.append(it)
+                }
             } catch (e: Exception) {
                 answer.append("⚠️ ${member.label} gagal menjawab: ${e.message}")
             }
