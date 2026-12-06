@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.devcoderama.museapp.data.local.AppDatabase
 import com.devcoderama.museapp.data.local.ChatMessageEntity
 import com.devcoderama.museapp.data.local.ChatThreadEntity
+import com.devcoderama.museapp.data.local.GroupEntity
+import com.devcoderama.museapp.data.local.GroupMessageEntity
 import com.devcoderama.museapp.data.local.LocalAccountStore
 import com.devcoderama.museapp.data.muse.MuseChatRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 class ChatViewModel(
     private val repo: MuseChatRepository,
@@ -22,6 +26,91 @@ class ChatViewModel(
 
     val threads = db.chatDao().threads()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val groups = db.chatDao().groups()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _currentGroupId = MutableStateFlow<String?>(null)
+    val currentGroupId: StateFlow<String?> = _currentGroupId.asStateFlow()
+
+    private val _groupReplying = MutableStateFlow<String?>(null) // label akun yang sedang menjawab di grup
+    val groupReplying: StateFlow<String?> = _groupReplying.asStateFlow()
+
+    /** Buka chat 1:1 dengan akun tertentu (dari daftar chat ala Telegram). */
+    fun openAccountChat(accountId: String) {
+        store.select(accountId)
+        _currentGroupId.value = null
+        _currentThreadId.value = threads.value.firstOrNull { it.accountId == accountId }?.id
+    }
+
+    fun openGroup(groupId: String) {
+        _currentGroupId.value = groupId
+        _currentThreadId.value = null
+    }
+
+    fun groupMessages(groupId: String) = db.chatDao().groupMessages(groupId)
+
+    fun createGroup(title: String, memberIds: List<String>) {
+        if (memberIds.isEmpty()) return
+        viewModelScope.launch {
+            val group = GroupEntity(
+                title = title.ifBlank { memberIds.mapNotNull { id -> store.accounts.value.firstOrNull { it.id == id }?.label }.joinToString(", ") },
+                memberIdsJson = Json.encodeToString(memberIds),
+            )
+            db.chatDao().insertGroup(group)
+            _currentGroupId.value = group.id
+        }
+    }
+
+    fun addMember(group: GroupEntity, accountId: String) {
+        viewModelScope.launch {
+            val ids = (group.memberIds + accountId).distinct()
+            db.chatDao().updateGroup(group.copy(memberIdsJson = Json.encodeToString(ids)))
+        }
+    }
+
+    fun removeMember(group: GroupEntity, accountId: String) {
+        viewModelScope.launch {
+            val ids = group.memberIds - accountId
+            db.chatDao().updateGroup(group.copy(memberIdsJson = Json.encodeToString(ids)))
+        }
+    }
+
+    fun deleteGroup(id: String) {
+        viewModelScope.launch {
+            db.chatDao().deleteGroup(id)
+            if (_currentGroupId.value == id) _currentGroupId.value = null
+        }
+    }
+
+    /** Kirim ke grup: pesan user sekali, lalu tiap anggota Muse menjawab bergiliran. */
+    fun sendGroup(prompt: String) {
+        val text = prompt.trim()
+        val groupId = _currentGroupId.value ?: return
+        if (text.isEmpty() || _isGenerating.value) return
+        viewModelScope.launch {
+            _isGenerating.value = true
+            _error.value = null
+            try {
+                val group = db.chatDao().groupById(groupId) ?: return@launch
+                db.chatDao().insertGroupMessage(
+                    GroupMessageEntity(groupId = groupId, senderId = "user", senderLabel = "Kamu", role = "user", content = text),
+                )
+                repo.sendToGroup(group, text) { member, answer ->
+                    _groupReplying.value = member.label
+                    db.chatDao().insertGroupMessage(
+                        GroupMessageEntity(groupId = groupId, senderId = member.id, senderLabel = member.label, role = "assistant", content = answer),
+                    )
+                }
+                db.chatDao().touchGroup(groupId)
+            } catch (e: Exception) {
+                _error.value = e.message ?: "Chat grup gagal"
+            } finally {
+                _isGenerating.value = false
+                _groupReplying.value = null
+            }
+        }
+    }
 
     private val _currentThreadId = MutableStateFlow<String?>(null)
     val currentThreadId: StateFlow<String?> = _currentThreadId.asStateFlow()
