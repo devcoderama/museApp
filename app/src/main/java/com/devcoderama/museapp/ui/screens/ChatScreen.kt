@@ -44,7 +44,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,7 +58,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.devcoderama.museapp.data.local.ChatMessageEntity
 import com.devcoderama.museapp.data.muse.MuseChatRepository
-import com.devcoderama.museapp.data.muse.MuseWebEngine
 import com.devcoderama.museapp.ui.AccountsViewModel
 import com.devcoderama.museapp.ui.Attachment
 import com.devcoderama.museapp.ui.ChatViewModel
@@ -90,16 +88,11 @@ fun ChatScreen(
     val activeAccount = accounts.firstOrNull { it.id == (accountId ?: selectedId) }
         ?: accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull { it.enabled }
 
-    // Engine WebView tersembunyi (1dp) — di sinilah muse.ai berjalan, lokal di HP.
+    // Engine WebView dibuat sekali di MuseApp.onCreate dan hidup selama
+    // aplikasi; layar ini hanya menampilkannya (1dp, tersembunyi) — tidak
+    // membuat atau menghancurkan engine sendiri.
     val context = LocalContext.current
-    val engine = remember { MuseWebEngine(context) }
-    DisposableEffect(engine) {
-        repo.attachEngine(engine)
-        onDispose {
-            repo.detachEngine()
-            engine.destroy()
-        }
-    }
+    val engineWebView = repo.engine?.webView
 
     val messages by if (currentId != null) {
         chatVm.messages(currentId!!).collectAsState(initial = emptyList())
@@ -137,10 +130,12 @@ fun ChatScreen(
 
     GlassBackground {
         Column(modifier = Modifier.fillMaxSize()) {
-            AndroidView(
-                factory = { engine.webView },
-                modifier = Modifier.size(1.dp),
-            )
+            engineWebView?.let { wv ->
+                AndroidView(
+                    factory = { wv },
+                    modifier = Modifier.size(1.dp),
+                )
+            }
             // Bar atas kaca: avatar + nama akun + sisa token / kedaluwarsa.
             // statusBarsPadding() supaya tidak tertutup jam status bar (bug v0.3).
             GlassPanel(

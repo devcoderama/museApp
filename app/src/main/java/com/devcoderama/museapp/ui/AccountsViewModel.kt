@@ -82,7 +82,7 @@ class AccountsViewModel(
 
     fun delete(account: LocalMuseAccount) = store.delete(account.id)
 
-    /** Perbarui sisa token akun dari panel Settings web muse.ai (butuh tab Chat / engine WebView). */
+    /** Perbarui sisa token akun dari panel Settings web muse.ai (memakai engine WebView level aplikasi). */
     fun refreshQuota(account: LocalMuseAccount) {
         viewModelScope.launch {
             _loading.value = true

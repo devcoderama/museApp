@@ -32,16 +32,22 @@ class MuseChatRepository(
         engine = e
     }
 
-    fun detachEngine() {
-        engine = null
-        engineAccountId = null
-    }
+    /**
+     * Engine dibuat sekali di MuseApp.onCreate dan di-attach ke repo sebelum
+     * layar mana pun tampil — jadi null di sini berarti WebView benar-benar
+     * gagal dibuat di level aplikasi, bukan karena user belum membuka tab
+     * Chat. Pesan error menjelaskan itu (dan cara pulih: buka ulang aplikasi).
+     */
+    private fun requireEngine(): MuseWebEngine =
+        engine ?: throw MuseEngineException(
+            "Engine WebView gagal dibuat saat aplikasi dibuka — coba tutup lalu buka lagi aplikasi.",
+        )
 
     val currentAccount: LocalMuseAccount? get() = store.selectedAccount
 
     /** Pindah akun: set cookie akun itu di WebView + load thread baru. */
     suspend fun switchTo(account: LocalMuseAccount) {
-        val eng = engine ?: throw MuseEngineException("Engine WebView belum siap — buka tab Chat dulu.")
+        val eng = requireEngine()
         renewIfNeeded(account)
         val acc = store.accounts.value.firstOrNull { it.id == account.id } ?: account
         eng.setAccountCookies(acc.cookies, acc.expires)
@@ -88,7 +94,7 @@ class MuseChatRepository(
 
     suspend fun newThread() {
         val account = currentAccount ?: throw MuseEngineException("Belum ada akun — tambah akun dulu di tab Akun.")
-        val eng = engine ?: throw MuseEngineException("Engine WebView belum siap.")
+        val eng = requireEngine()
         if (engineAccountId != account.id) switchTo(account) else {
             eng.loadThreadNew()
             if (!eng.waitReady()) throw MuseEngineException("Gagal membuka thread baru.")
@@ -106,7 +112,7 @@ class MuseChatRepository(
         prompt: String,
         attachment: com.devcoderama.museapp.ui.Attachment? = null,
     ): Flow<String> {
-        val eng = engine ?: throw MuseEngineException("Engine WebView belum siap — buka tab Chat dulu.")
+        val eng = requireEngine()
         return kotlinx.coroutines.flow.flow {
             if (engineAccountId != account.id) switchTo(account)
             // Lampiran (v0.4): tempel dulu ke composer web; kalau halaman web
@@ -133,7 +139,7 @@ class MuseChatRepository(
      * Throttle: maks 1x per jam per akun, kecuali force=true.
      */
     suspend fun refreshQuota(account: LocalMuseAccount, force: Boolean = false): AccountQuota? {
-        val eng = engine ?: throw MuseEngineException("Engine WebView belum siap — buka tab Chat dulu.")
+        val eng = requireEngine()
         val last = store.accounts.value.firstOrNull { it.id == account.id }?.quotaUpdatedAt ?: 0
         if (!force && System.currentTimeMillis() - last < 60 * 60 * 1000) {
             return store.accounts.value.firstOrNull { it.id == account.id }?.quota
