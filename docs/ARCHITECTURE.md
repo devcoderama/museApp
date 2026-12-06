@@ -34,7 +34,9 @@ kerja** (selector DOM + alur sesi), bukan sebagai dependensi runtime.
 
 `MuseWebEngine.kt` memindahkan langkah 2–4 ke WebView Android, dengan
 selector dan logika yang sama. Kalau muse.ai mengubah UI-nya, yang perlu
-diubah hanya file itu.
+diubah hanya konstanta selector di `MuseWebEngine.Dom` (P2-1) — semua
+snippet JS di file itu memakai interpolasi `${Dom.X}`, tidak ada string
+selector yang ditulis langsung di JS.
 
 ## Multi-akun lokal
 

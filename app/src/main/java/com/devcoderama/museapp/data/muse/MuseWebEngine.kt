@@ -212,6 +212,113 @@ class MuseWebEngine(context: Context) {
             val id = seg[1]
             return if (id == "new" || id.isBlank()) null else id
         }
+
+        private const val TAG = "MuseWebEngine"
+        /** Timeout jawaban pertama (P0-3): 40 dtk sejak prompt terkirim. */
+        private const val FIRST_ANSWER_TIMEOUT_MS = StreamSnapshotTracker.FIRST_ANSWER_TIMEOUT_MS
+        // Ambang stabil/selesai tinggal di StreamSnapshotTracker (P1-8)
+        // — satu sumber kebenaran, supaya engine dan test tidak menyimpang.
+
+        /**
+         * Selector DOM muse.ai — SATU-SATUNYA tempat selector ditulis (P2-1).
+         *
+         * muse.ai tidak punya API chat, jadi engine mengotomasi halaman
+         * web-nya lewat selector CSS (textarea, tombol Kirim/Stop, bubble,
+         * dialog, menu Settings). Kalau muse.ai mengubah UI-nya, yang perlu
+         * diedit HANYA konstanta di sini — semua snippet JS di bawah memakai
+         * interpolasi ${Dom.X}, tidak ada lagi string selector yang ditulis
+         * langsung di JS. Ekspresi JS yang dipakai di lebih dari satu tempat
+         * (trio tombol Stop, scope chat, query textarea/dialog) juga
+         * didefinisikan sekali di sini supaya strukturnya tidak duplikat.
+         *
+         * Aturan: jangan tulis literal selector di snippet JS; tambah
+         * konstanta di sini dulu, lalu pakai lewat interpolasi.
+         *
+         * Catatan: dulu file ini punya DUA blok companion object (satu untuk
+         * parseWebThreadId, satu untuk TAG) — itu tidak legal di Kotlin
+         * (hanya satu companion object per class) dan lolos tanpa terdeteksi
+         * karena CI lama gagal lebih dulu di lint. P2-1 menggabungkannya
+         * menjadi satu companion object ini.
+         */
+        object Dom {
+            // --- Composer: textarea ---
+            /** Kotak input chat. */
+            const val TEXTAREA = "textarea"
+            /** document.querySelector('textarea') — dipakai ready/send/fallback. */
+            const val TEXTAREA_QUERY = "document.querySelector('${TEXTAREA}')"
+            /** document.querySelectorAll('textarea') — cari textarea yang terlihat. */
+            const val TEXTAREA_ALL_QUERY = "document.querySelectorAll('${TEXTAREA}')"
+
+            // --- Hydration shell ---
+            /** Nama atribut status hydration shell muse.ai. */
+            const val HYDRATION_STATE_ATTR = "data-hatch-shell-hydration-state"
+            /** Selector elemen status hydration. */
+            const val HYDRATION_STATE = "[${HYDRATION_STATE_ATTR}]"
+
+            // --- Chat: scope, bubble, lampiran ---
+            /** Scope kolom chat (fallback: document.body). */
+            const val CHAT_SCOPE = """main,[class*="chat-scroll"],[class*="hatch-chat-scroll"]"""
+            /** Ekspresi JS scope chat — dipakai pollJs, resetThreadIfNeeded(). */
+            const val CHAT_SCOPE_QUERY = "document.querySelector('${CHAT_SCOPE}')||document.body"
+            /** Kandidat container scroll di dalam scope. */
+            const val SCROLL_CANDIDATE = """[class*="scroll"]"""
+            /** Bubble pesan (grup chat Muse). */
+            const val BUBBLE = """div[class*="hatch-chat-groupable-bubble"]"""
+            /** Class penanda bubble jawaban Muse (bukan user). */
+            const val AGENT_BUBBLE_CLASS = "hatch-agent-bubble-bg"
+            /** Prefix data-testid presentasi lampiran di bubble. */
+            const val ATTACHMENT_TESTID_PREFIX = """[data-testid^="hatch-chat-attachment-presentation-"]"""
+
+            // --- Composer: tombol Stop ---
+            const val STOP_TESTID = """[data-testid="hatch-composer-stop-button"]"""
+            const val STOP_ARIA_EN = """button[aria-label*="Stop" i]"""
+            const val STOP_ARIA_JA = """button[aria-label*="停止"]"""
+            /**
+             * Ekspresi JS "tombol Stop" — dipakai pollJs, stopChat(),
+             * resetThreadIfNeeded(). Mengembalikan elemen tombol atau null.
+             */
+            const val STOP_BUTTON_QUERY = """document.querySelector('${STOP_TESTID}')
+    ||document.querySelector('${STOP_ARIA_EN}')
+    ||document.querySelector('${STOP_ARIA_JA}')"""
+
+            // --- Composer: tombol Kirim ---
+            /** Pola aria-label / teks tombol Kirim (sumber regex JS, tanpa /.../i). */
+            const val SEND_LABEL_PATTERN = """^(?:send(?:\\s+message)?|发送(?:消息)?|發送(?:訊息)?|傳送(?:訊息)?|送出)$"""
+            /** Pola data-testid tombol Kirim (sumber regex JS, tanpa /.../i). */
+            const val SEND_TESTID_PATTERN = """^(?:hatch-composer-send-button|composer-send-button|send-button)$"""
+            /** Elemen yang tidak boleh dianggap tombol Kirim (closest). */
+            const val SEND_EXCLUSION = """aside,nav,[role="navigation"],div[class*="chat-user-bubble"],div[class*="group/msg"],${BUBBLE}"""
+            /** Batas pencarian tombol Kirim ke atas (matches). */
+            const val SEND_BOUNDARY = """form,main,[role="main"]"""
+
+            // --- Tombol umum / file picker ---
+            /** Semua tombol (dipakai cari tombol lampiran + tombol Kirim). */
+            const val BUTTONS = """button,[role="button"]"""
+            /** Input file tersembunyi composer (fallback tombol lampiran). */
+            const val FILE_INPUT = "input[type=file]"
+
+            // --- Dialog / menu Settings (kuota) ---
+            /** Dialog modal apa pun (Settings / General). */
+            const val DIALOG = "[role=dialog],[aria-modal=true]"
+            /** document.querySelectorAll(...) dialog — dipakai quotaDialogJs/CloseJs. */
+            const val DIALOG_QUERY_ALL = "document.querySelectorAll('${DIALOG}')"
+            /** Dialog saja (tanpa aria-modal) — dipakai resetThreadIfNeeded(). */
+            const val DIALOG_ROLE_ONLY = """[role="dialog"]"""
+            /** Tombol tutup dialog (Settings). */
+            const val DIALOG_CLOSE_BUTTON = """button[aria-label*="close" i],button[aria-label*="Close"]"""
+            /** Tombol tutup dialog apa pun (reset thread). */
+            const val DIALOG_CLOSE_BUTTON_ANY = """button[aria-label*="close" i],button"""
+            /** Tombol "more" di dock (membuka menu Settings). */
+            const val DOCK_MORE = """[data-testid="hatch-dock-more"]"""
+            /** Item menu (dropdown Settings). */
+            const val MENU_ITEM = "[role=menuitem]"
+            /** Anak item menu yang teksnya dicek. */
+            const val MENU_ITEM_CHILD = "span,div"
+            /** Tombol/teks di dalam menu dropdown. */
+            const val MENU_BUTTONS = "[role=menu] button,[role=menu] span,[role=menu] div"
+            /** Label menu Settings (isi array JS, tanpa [ ]). */
+            const val SETTINGS_LABELS_JS = "'Settings','設定','设置'"
+        }
     }
 
     /** true begitu onShowFileChooser terpanggil (tanda tombol lampiran bekerja). */
@@ -349,12 +456,12 @@ class MuseWebEngine(context: Context) {
 
     private val readyJs = """(function(){
         if (document.readyState !== 'complete') return 'loading';
-        if (!document.querySelector('textarea')) return 'no-ta';
-        var h = document.querySelector('[data-hatch-shell-hydration-state]');
-        if (h && h.getAttribute('data-hatch-shell-hydration-state') !== 'hydrated') return 'hydrating';
+        if (!${Dom.TEXTAREA_QUERY}) return 'no-ta';
+        var h = document.querySelector('${Dom.HYDRATION_STATE}');
+        if (h && h.getAttribute('${Dom.HYDRATION_STATE_ATTR}') !== 'hydrated') return 'hydrating';
         var b = document.body ? (document.body.innerText || '') : '';
         if (b.indexOf('Connecting...') !== -1) return 'connecting';
-        if (document.querySelector('textarea').disabled) return 'input-disabled';
+        if (${Dom.TEXTAREA_QUERY}.disabled) return 'input-disabled';
         return 'ready';
     })()"""
 
@@ -375,9 +482,9 @@ class MuseWebEngine(context: Context) {
 
     private val quotaSettingsJs = """(function(){
         function visible(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';}
-        var labels=['Settings','設定','设置'];
-        var b=[...document.querySelectorAll('[data-testid="hatch-dock-more"]')].find(visible)
-            ||[...document.querySelectorAll('button,[role=button]')].find(function(e){
+        var labels=[${Dom.SETTINGS_LABELS_JS}];
+        var b=[...document.querySelectorAll('${Dom.DOCK_MORE}')].find(visible)
+            ||[...document.querySelectorAll('${Dom.BUTTONS}')].find(function(e){
                 return visible(e)&&labels.includes((e.getAttribute('aria-label')||'').trim());});
         if(!b)return 'not-found';
         b.click();return 'clicked';
@@ -385,27 +492,27 @@ class MuseWebEngine(context: Context) {
 
     private val quotaMenuJs = """(function(){
         function visible(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';}
-        var labels=['Settings','設定','设置'];
+        var labels=[${Dom.SETTINGS_LABELS_JS}];
         function exact(e){return labels.includes((e.textContent||'').trim());}
-        var b=[...document.querySelectorAll('[role=menuitem]')].find(function(e){
-                return visible(e)&&(exact(e)||[...e.querySelectorAll('span,div')].some(exact));})
-            ||[...document.querySelectorAll('[role=menu] button,[role=menu] span,[role=menu] div')]
+        var b=[...document.querySelectorAll('${Dom.MENU_ITEM}')].find(function(e){
+                return visible(e)&&(exact(e)||[...e.querySelectorAll('${Dom.MENU_ITEM_CHILD}')].some(exact));})
+            ||[...document.querySelectorAll('${Dom.MENU_BUTTONS}')]
                 .find(function(e){return visible(e)&&exact(e);});
         if(!b)return 'not-found';
         b.click();return 'clicked';
     })()"""
 
     private val quotaDialogJs = """(function(){
-        var d=[...document.querySelectorAll('[role=dialog],[aria-modal=true]')]
+        var d=[...${Dom.DIALOG_QUERY_ALL}]
             .find(function(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';});
         return d?(d.innerText||''):'';
     })()"""
 
     private val quotaCloseJs = """(function(){
-        var d=[...document.querySelectorAll('[role=dialog],[aria-modal=true]')]
+        var d=[...${Dom.DIALOG_QUERY_ALL}]
             .find(function(e){return e.getClientRects().length>0;});
         if(!d)return 'no-dialog';
-        var b=d.querySelector('button[aria-label*="close" i],button[aria-label*="Close"]');
+        var b=d.querySelector('${Dom.DIALOG_CLOSE_BUTTON}');
         if(b){b.click();return 'closed';}
         return 'no-button';
     })()"""
@@ -452,19 +559,17 @@ class MuseWebEngine(context: Context) {
     // clientHeight (properti murah, tanpa style recalc). Bubble jawaban
     // tetap dibaca dari scope chat yang sama seperti sebelumnya.
     private val pollJs = """(function(){
-        var scope=document.querySelector('main,[class*="chat-scroll"],[class*="hatch-chat-scroll"]')||document.body;
-        var candidates=[scope].concat([].slice.call(document.querySelectorAll('[class*="scroll"]')));
+        var scope=${Dom.CHAT_SCOPE_QUERY};
+        var candidates=[scope].concat([].slice.call(document.querySelectorAll('${Dom.SCROLL_CANDIDATE}')));
         for(var i=0;i<candidates.length;i++){
             var e=candidates[i];
             if(e&&e.scrollHeight>e.clientHeight+100){e.scrollTop=e.scrollHeight;break;}
         }
-        var bs=[].slice.call(scope.querySelectorAll('div[class*="hatch-chat-groupable-bubble"]'))
-            .filter(function(b){return /hatch-agent-bubble-bg/.test(b.className||'');});
+        var bs=[].slice.call(scope.querySelectorAll('${Dom.BUBBLE}'))
+            .filter(function(b){return /${Dom.AGENT_BUBBLE_CLASS}/.test(b.className||'');});
         var nonEmpty=bs.filter(function(b){return ((b.innerText||'').trim().length)>0;});
         var txt=nonEmpty.length?(nonEmpty[nonEmpty.length-1].innerText||'').trim():'';
-        var stop=!!(document.querySelector('[data-testid="hatch-composer-stop-button"]')
-            ||document.querySelector('button[aria-label*="Stop" i]')
-            ||document.querySelector('button[aria-label*="停止"]'));
+        var stop=!!(${Dom.STOP_BUTTON_QUERY});
         return JSON.stringify({cnt:nonEmpty.length,txt:txt,stop:stop});
     })()"""
 
@@ -481,20 +586,20 @@ class MuseWebEngine(context: Context) {
     private val sendButtonJs = """(function(){
         function visible(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';}
         var ta=document.activeElement;
-        if(!ta||!ta.matches('textarea')||!visible(ta)){ta=Array.from(document.querySelectorAll('textarea')).find(visible);}
+        if(!ta||!ta.matches('${Dom.TEXTAREA}')||!visible(ta)){ta=Array.from(${Dom.TEXTAREA_ALL_QUERY}).find(visible);}
         if(!ta)return null;
-        var label=/^(?:send(?:\\s+message)?|发送(?:消息)?|發送(?:訊息)?|傳送(?:訊息)?|送出)$/i;
-        var testId=/^(?:hatch-composer-send-button|composer-send-button|send-button)$/i;
+        var label=/${Dom.SEND_LABEL_PATTERN}/i;
+        var testId=/${Dom.SEND_TESTID_PATTERN}/i;
         function isSend(b){
-            if(!visible(b)||b.closest('aside,nav,[role="navigation"],div[class*="chat-user-bubble"],div[class*="group/msg"],div[class*="hatch-chat-groupable-bubble"]'))return false;
+            if(!visible(b)||b.closest('${Dom.SEND_EXCLUSION}'))return false;
             return label.test((b.getAttribute('aria-label')||'').trim())
                 ||testId.test((b.getAttribute('data-testid')||'').trim())
                 ||label.test((b.innerText||'').trim());
         }
         for(var r=ta.parentElement;r&&r!==document.body;r=r.parentElement){
-            var b=Array.from(r.querySelectorAll('button,[role="button"]')).find(isSend);
+            var b=Array.from(r.querySelectorAll('${Dom.BUTTONS}')).find(isSend);
             if(b)return b;
-            if(r.matches('form,main,[role="main"]'))break;
+            if(r.matches('${Dom.SEND_BOUNDARY}'))break;
         }
         return null;
     })()"""
@@ -509,17 +614,16 @@ class MuseWebEngine(context: Context) {
 
     /**
      * Klik tombol Stop di composer web muse.ai (P0-2, tombol Stop).
-     * Selector sama dengan yang dipakai pollJs / resetThreadIfNeeded:
-     * data-testid hatch-composer-stop-button, lalu fallback aria-label Stop.
+     * Selector terpusat di [Dom.STOP_BUTTON_QUERY] (sama dengan yang dipakai
+     * pollJs / resetThreadIfNeeded): data-testid hatch-composer-stop-button,
+     * lalu fallback aria-label Stop.
      * Mengembalikan true kalau tombol ditemukan dan diklik; false kalau
      * tombol tidak ada (mis. Muse sudah selesai menjawab sendiri).
      * Tidak melempar — pemanggil (repository) memperlakukannya best effort.
      */
     suspend fun stopChat(): Boolean {
         val js = """(function(){
-            var b=document.querySelector('[data-testid="hatch-composer-stop-button"]')
-                ||document.querySelector('button[aria-label*="Stop" i]')
-                ||document.querySelector('button[aria-label*="停止"]');
+            var b=${Dom.STOP_BUTTON_QUERY};
             if(!b)return 'not-found';
             b.click();return 'clicked';
         })()"""
@@ -528,12 +632,12 @@ class MuseWebEngine(context: Context) {
 
     suspend fun sendPrompt(prompt: String): Boolean {
         withContext(Dispatchers.Main) {
-            eval("""(function(){var ta=document.querySelector('textarea');
+            eval("""(function(){var ta=${Dom.TEXTAREA_QUERY};
                 if(ta){ta.scrollIntoView({block:'center'});ta.focus();}})()""")
         }
         delay(100)
         // React prototype setter + event input/change — persis engine.py _send().
-        val setterJs = "(function(t){var ta=document.querySelector('textarea');" +
+        val setterJs = "(function(t){var ta=${Dom.TEXTAREA_QUERY};" +
             "if(!ta)return 0;ta.focus();" +
             "var s=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;" +
             "s.call(ta,t);" +
@@ -549,26 +653,24 @@ class MuseWebEngine(context: Context) {
         }
         // Fallback: Enter di textarea.
         withContext(Dispatchers.Main) {
-            eval("""(function(){var ta=document.querySelector('textarea');
+            eval("""(function(){var ta=${Dom.TEXTAREA_QUERY};
                 if(!ta)return;ta.focus();
                 ta.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true}));
                 ta.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',bubbles:true}));})()""")
         }
         delay(1000)
-        val stillThere = evalString("(document.querySelector('textarea')||{value:''}).value")?.isNotEmpty() ?: true
+        val stillThere = evalString("(${Dom.TEXTAREA_QUERY}||{value:''}).value")?.isNotEmpty() ?: true
         return !stillThere
     }
 
     suspend fun resetThreadIfNeeded(): Boolean {
         val js = """(function(){
-            var d=document.querySelector('[role="dialog"]');
-            if(d){var b=d.querySelector('button[aria-label*="close" i],button');if(b)b.click();}
-            var scope=document.querySelector('main,[class*="chat-scroll"],[class*="hatch-chat-scroll"]')||document.body;
-            var bubbleCount=scope?scope.querySelectorAll('div[class*="hatch-chat-groupable-bubble"]').length:0;
-            var hasAtts=document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"]').length>0;
-            var hasStop=!!(document.querySelector('[data-testid="hatch-composer-stop-button"]')
-                ||document.querySelector('button[aria-label*="Stop" i]')
-                ||document.querySelector('button[aria-label*="停止"]'));
+            var d=document.querySelector('${Dom.DIALOG_ROLE_ONLY}');
+            if(d){var b=d.querySelector('${Dom.DIALOG_CLOSE_BUTTON_ANY}');if(b)b.click();}
+            var scope=${Dom.CHAT_SCOPE_QUERY};
+            var bubbleCount=scope?scope.querySelectorAll('${Dom.BUBBLE}').length:0;
+            var hasAtts=document.querySelectorAll('${Dom.ATTACHMENT_TESTID_PREFIX}').length>0;
+            var hasStop=!!(${Dom.STOP_BUTTON_QUERY});
             var bodyTxt=document.body?(document.body.innerText||''):'';
             var hasStuck=bodyTxt.indexOf('Still sending')!==-1||bodyTxt.indexOf('Connecting...')!==-1;
             if(hasStop||hasStuck||hasAtts)return true;
@@ -601,13 +703,13 @@ class MuseWebEngine(context: Context) {
         chooserFired = false
         try {
             val js = """(function(){
-            var btns=document.querySelectorAll('button,[role="button"]');
+            var btns=document.querySelectorAll('${Dom.BUTTONS}');
             for(var i=0;i<btns.length;i++){
                 var b=btns[i];
                 var label=((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')+' '+(b.innerText||'')).toLowerCase();
                 if(label.indexOf('attach')>=0||label.indexOf('upload')>=0||label.indexOf('lampirkan')>=0||label.indexOf('file')>=0){b.click();return 'clicked';}
             }
-            var inp=document.querySelector('input[type=file]');
+            var inp=document.querySelector('${Dom.FILE_INPUT}');
             if(inp){inp.click();return 'input';}
             return 'none';
         })()"""
@@ -758,14 +860,6 @@ class MuseWebEngine(context: Context) {
             }
         }
     }.flowOn(Dispatchers.Default)
-
-    companion object {
-        private const val TAG = "MuseWebEngine"
-        /** Timeout jawaban pertama (P0-3): 40 dtk sejak prompt terkirim. */
-        private const val FIRST_ANSWER_TIMEOUT_MS = StreamSnapshotTracker.FIRST_ANSWER_TIMEOUT_MS
-        // Ambang stabil/selesai tinggal di StreamSnapshotTracker (P1-8)
-        // — satu sumber kebenaran, supaya engine dan test tidak menyimpang.
-    }
 
     fun destroy() {
         runCatching {
