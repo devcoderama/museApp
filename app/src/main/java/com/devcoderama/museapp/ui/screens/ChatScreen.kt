@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.devcoderama.museapp.data.local.ChatMessageEntity
@@ -39,9 +41,16 @@ import com.devcoderama.museapp.data.muse.MuseChatRepository
 import com.devcoderama.museapp.data.muse.MuseWebEngine
 import com.devcoderama.museapp.ui.AccountsViewModel
 import com.devcoderama.museapp.ui.ChatViewModel
+import com.devcoderama.museapp.ui.components.Avatar
 
 @Composable
-fun ChatScreen(chatVm: ChatViewModel, accountsVm: AccountsViewModel, repo: MuseChatRepository) {
+fun ChatScreen(
+    chatVm: ChatViewModel,
+    accountsVm: AccountsViewModel,
+    repo: MuseChatRepository,
+    accountId: String? = null,
+    onBack: (() -> Unit)? = null,
+) {
     val threads by chatVm.threads.collectAsState()
     val currentId by chatVm.currentThreadId.collectAsState()
     val streaming by chatVm.streamingText.collectAsState()
@@ -49,7 +58,8 @@ fun ChatScreen(chatVm: ChatViewModel, accountsVm: AccountsViewModel, repo: MuseC
     val error by chatVm.error.collectAsState()
     val accounts by accountsVm.accounts.collectAsState()
     val selectedId by accountsVm.selectedId.collectAsState()
-    val activeAccount = accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull { it.enabled }
+    val activeAccount = accounts.firstOrNull { it.id == (accountId ?: selectedId) }
+        ?: accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull { it.enabled }
 
     // Engine WebView tersembunyi (1dp) — di sinilah muse.ai berjalan, lokal di HP.
     // Dibuat sekali per kunjungan ke tab Chat; saat pindah tab, engine dilepas
@@ -83,15 +93,37 @@ fun ChatScreen(chatVm: ChatViewModel, accountsVm: AccountsViewModel, repo: MuseC
             factory = { engine.webView },
             modifier = Modifier.size(1.dp),
         )
-        Text(
-            text = "Akun: " + (activeAccount?.label ?: "belum ada — tambah di tab Akun") +
-                (activeAccount?.expiresAtMillis?.let {
-                    " — kedaluwarsa ${java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))}"
-                } ?: "") +
-                if (activeAccount?.isExpired == true) " (KEDALUWARSA, login ulang)" else "",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
+        // Bar atas ala Telegram: ketuk profil di daftar chat -> halaman ini.
+        // Avatar + nama akun + sisa token / kedaluwarsa cookie.
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
+                }
+            }
+            if (activeAccount != null) {
+                Avatar(label = activeAccount.label, colorIndex = activeAccount.avatarColorIndex, size = 40.dp)
+                androidx.compose.foundation.layout.Spacer(modifier = Modifier.size(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(activeAccount.label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        activeAccount.listSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (activeAccount.isExpired) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Text(
+                    "Belum ada akun — tambah di tab Akun",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+        }
         if (currentId == null) {
             Text(
                 "Pilih thread di bawah, atau langsung ketik untuk memulai chat baru.",
