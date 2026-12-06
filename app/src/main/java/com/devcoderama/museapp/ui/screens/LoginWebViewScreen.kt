@@ -28,6 +28,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.devcoderama.museapp.data.local.parseCookieText
+import com.devcoderama.museapp.data.muse.clearMuseAiCookies
 import com.devcoderama.museapp.ui.AccountsViewModel
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
@@ -73,6 +75,17 @@ fun LoginWebViewScreen(
     var loadError by remember { mutableStateOf<String?>(null) }
     var extracted by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    // P0-6: WebView baru dibuat HANYA setelah cookie muse.ai lama
+    // dibersihkan sekali. LaunchedEffect(Unit) jalan sekali per kunjungan
+    // ke layar ini (login akun baru), BUKAN tiap kali factory AndroidView
+    // dipanggil — dulu removeAllCookies() ada di dalam factory, jadi
+    // setiap pembuatan ulang WebView menghapus SEMUA cookie semua domain,
+    // termasuk sesi yang baru saja login.
+    var loginReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        clearMuseAiCookies()
+        loginReady = true
+    }
 
     fun tryExtractCookies() {
         if (extracted) return
@@ -130,9 +143,13 @@ fun LoginWebViewScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            AndroidView(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                factory = { ctx ->
+            // P0-6: WebView baru dibuat setelah cookie muse.ai lama
+            // dibersihkan (loginReady). Selama menunggu, progress bar di
+            // atas sudah tampil karena loading=true.
+            if (loginReady) {
+                AndroidView(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    factory = { ctx ->
                     WebView(ctx).apply {
                         setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         settings.javaScriptEnabled = true
@@ -146,8 +163,11 @@ fun LoginWebViewScreen(
                         settings.userAgentString = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        // Bersihkan sesi akun sebelumnya supaya bisa login akun lain.
-                        CookieManager.getInstance().removeAllCookies(null)
+                        // P0-6: JANGAN hapus cookie di sini. Cookie muse.ai
+                        // sudah dibersihkan sekali di LaunchedEffect di
+                        // atas, sebelum WebView dibuat — dan hanya cookie
+                        // muse.ai, bukan removeAllCookies() untuk semua
+                        // domain.
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView, newProgress: Int) {
                                 progress = newProgress
@@ -254,7 +274,8 @@ fun LoginWebViewScreen(
                     webViewRef = null
                     webView.destroy()
                 },
-            )
+                )
+            }
             Text(
                 loadError ?: status,
                 style = MaterialTheme.typography.bodyMedium,

@@ -24,6 +24,49 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.coroutines.resume
 
+/**
+ * Hapus HANYA cookie muse.ai (P0-6). Dipakai bersama oleh MuseWebEngine
+ * (ganti akun) dan LoginWebViewScreen (login akun baru), supaya cookie /
+ * sesi domain lain di aplikasi tidak ikut terhapus.
+ *
+ * CookieManager tidak punya API "hapus cookie satu host saja", jadi tiap
+ * nama cookie yang terlihat di https://muse.ai di-expire satu per satu
+ * (nilai kosong + Expires masa lalu + Max-Age=0), sekali sebagai cookie
+ * host-only dan sekali sebagai cookie Domain=.muse.ai — supaya varian
+ * keduanya terhapus. Nama sesi yang dikenal (hatch_sess, hatch_vml)
+ * selalu di-expire juga, walau getCookie() tidak mengembalikannya.
+ * Tidak pernah memanggil removeAllCookies().
+ */
+suspend fun clearMuseAiCookies() {
+    withContext(Dispatchers.Main) {
+        val manager = CookieManager.getInstance()
+        val raw = manager.getCookie("https://muse.ai").orEmpty()
+        val parsedNames = raw.split(';').mapNotNull { part ->
+            val p = part.trim()
+            if ("=" !in p) null else p.substringBefore("=").trim()
+        }.filter { it.isNotEmpty() }
+        // Nama sesi yang dikenal selalu di-expire, walau tidak terlihat
+        // di getCookie() saat ini (mis. sudah kedaluwarsa parsial).
+        val names = (parsedNames + listOf("hatch_sess", "hatch_vml")).distinct()
+        for (name in names) {
+            val expired = "Thu, 01 Jan 1970 00:00:00 GMT"
+            val variants = listOf(
+                "$name=; Path=/; Expires=$expired; Max-Age=0",
+                "$name=; Domain=.muse.ai; Path=/; Secure; Expires=$expired; Max-Age=0",
+            )
+            for (cookie in variants) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    cont.invokeOnCancellation { /* setCookie tak bisa dibatalkan; abaikan callback-nya */ }
+                    manager.setCookie("https://muse.ai", cookie) { _ ->
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                }
+            }
+        }
+        manager.flush()
+    }
+}
+
 class MuseEngineException(message: String) : RuntimeException(message)
 
 /**
@@ -36,7 +79,7 @@ class MuseEngineException(message: String) : RuntimeException(message)
  *   -> reset thread kalau bubble sudah >= 24 / ada Stop / ada attachment
  *   -> isi textarea lewat React prototype setter + dispatch input/change
  *   -> klik tombol Send (aria-label / data-testid hatch-composer-send-button)
- *   -> polling 60ms bubble terakhir (div hatch-chat-groupable-bubble +
+ *   -> polling 120ms bubble terakhir (div hatch-chat-groupable-bubble +
  *      hatch-agent-bubble-bg), emit delta teks sebagai streaming.
  *
  * Kenapa WebView, bukan REST? muse2api tidak menemukan endpoint chat REST —
@@ -100,20 +143,24 @@ class MuseWebEngine(context: Context) {
                     ?: (System.currentTimeMillis() / 1000 + 7 * 86400)
                 val cookie = "$name=$value; Domain=.muse.ai; Path=/; Secure; Expires=${fmt.format(Date(exp * 1000))}"
                 suspendCancellableCoroutine<Unit> { cont ->
-                    cookieManager.setCookie("https://muse.ai", cookie) { _ -> cont.resume(Unit) }
+                    cont.invokeOnCancellation { /* setCookie tak bisa dibatalkan; abaikan callback-nya */ }
+                    cookieManager.setCookie("https://muse.ai", cookie) { _ ->
+                        if (cont.isActive) cont.resume(Unit)
+                    }
                 }
             }
             cookieManager.flush()
         }
     }
 
+    /**
+     * Hapus HANYA cookie muse.ai (P0-6) — delegasi ke [clearMuseAiCookies].
+     * Jangan pernah memakai CookieManager.removeAllCookies() di sini:
+     * itu menghapus cookie semua domain di aplikasi, termasuk WebView
+     * lain di luar muse.ai.
+     */
     suspend fun removeMuseCookies() {
-        withContext(Dispatchers.Main) {
-            suspendCancellableCoroutine<Unit> { cont ->
-                cookieManager.removeAllCookies { _ -> cont.resume(Unit) }
-            }
-            cookieManager.flush()
-        }
+        clearMuseAiCookies()
     }
 
     /** Cookie yang sedang ada di WebView — untuk impor akun setelah login manual. */
@@ -141,10 +188,22 @@ class MuseWebEngine(context: Context) {
         check(Looper.myLooper() == Looper.getMainLooper()) { "WebView harus di main thread" }
     }
 
-    /** Jalankan JS, kembalikan nilai mentah dari callback evaluateJavascript. */
+    /**
+     * Jalankan JS, kembalikan nilai mentah dari callback evaluateJavascript.
+     * P0-6: daftarkan invokeOnCancellation dan hanya resume kalau coroutine
+     * masih aktif — evaluateJavascript tidak punya API batal, jadi kalau
+     * pemanggil dibatalkan (mis. Stop / pindah layar), callback yang datang
+     * belakangan tidak boleh me-resume coroutine yang sudah batal
+     * (itu yang dulu bisa memicu "Already resumed" / leak callback).
+     * Panggilan ini tetap harus di Main thread (syarat WebView), tapi
+     * pemanggil di luar eval() tidak lagi dipaksa ke Main (lihat streamChat).
+     */
     private suspend fun eval(rawJs: String): String? = withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { cont ->
-            webView.evaluateJavascript(rawJs) { value -> cont.resume(value) }
+            cont.invokeOnCancellation { /* evaluateJavascript tak bisa dibatalkan; abaikan callback-nya */ }
+            webView.evaluateJavascript(rawJs) { value ->
+                if (cont.isActive) cont.resume(value)
+            }
         }
     }
 
@@ -259,13 +318,23 @@ class MuseWebEngine(context: Context) {
         return null
     }
 
+    // P0-6: polling ini jalan tiap ~120ms selama streaming, jadi harus
+    // murah. Versi lama memindai SELURUH DOM (querySelectorAll('*')) dan
+    // memanggil getComputedStyle() untuk tiap elemen — itu memaksa style
+    // recalc di Main thread tiap polling dan membuat input/scroll jank.
+    // Versi ini tidak lagi memakai getComputedStyle() sama sekali:
+    // container scroll dicari hanya di kandidat yang sudah ditarget
+    // (scope chat itu sendiri + elemen yang class-nya mengandung
+    // "scroll"), dan kelayakan scroll dicek dari scrollHeight /
+    // clientHeight (properti murah, tanpa style recalc). Bubble jawaban
+    // tetap dibaca dari scope chat yang sama seperti sebelumnya.
     private val pollJs = """(function(){
-        var els=[...document.querySelectorAll('*')].filter(function(e){
-            var s=getComputedStyle(e);
-            return (s.overflowY==='auto'||s.overflowY==='scroll')&&e.scrollHeight>e.clientHeight+100;});
-        els.sort(function(a,b){return b.scrollHeight-a.scrollHeight;});
-        if(els[0])els[0].scrollTop=els[0].scrollHeight;
         var scope=document.querySelector('main,[class*="chat-scroll"],[class*="hatch-chat-scroll"]')||document.body;
+        var candidates=[scope].concat([].slice.call(document.querySelectorAll('[class*="scroll"]')));
+        for(var i=0;i<candidates.length;i++){
+            var e=candidates[i];
+            if(e&&e.scrollHeight>e.clientHeight+100){e.scrollTop=e.scrollHeight;break;}
+        }
         var bs=[].slice.call(scope.querySelectorAll('div[class*="hatch-chat-groupable-bubble"]'))
             .filter(function(b){return /hatch-agent-bubble-bg/.test(b.className||'');});
         var nonEmpty=bs.filter(function(b){return ((b.innerText||'').trim().length)>0;});
@@ -399,14 +468,24 @@ class MuseWebEngine(context: Context) {
     }
 
     /**
-     * Chat streaming: kirim prompt, lalu polling bubble terakhir tiap 60ms.
+     * Chat streaming: kirim prompt, lalu polling bubble terakhir tiap
+     * 120ms (P0-6: dulu 60ms — separuh beban polling, masih cukup halus
+     * untuk streaming kata demi kata).
      * Emit hanya delta teks baru. Selesai kalau tombol Stop hilang + teks
-     * stabil 3x polling (~0.18 dtk), atau timeout.
+     * stabil 3x polling, atau timeout.
+     *
+     * P0-6: flow ini jalan di Dispatchers.Default, BUKAN Main — dulu
+     * .flowOn(Dispatchers.Main) memaksa seluruh loop polling + delay ke
+     * Main thread. evaluateJavascript tetap dipanggil di Main di dalam
+     * eval() (syarat WebView), tapi loop, delay, dan olah teks kini di
+     * luar Main, jadi input dan scroll tetap responsif saat streaming.
+     * Ambang stabil 3x dan timeout TIDAK diubah di sini — itu milik P0-3.
      */
     fun streamChat(prompt: String, timeoutSec: Int = 300): Flow<String> = flow {
         if (!waitReady()) throw MuseEngineException("Halaman muse.ai tidak siap (textarea tidak muncul) — cek login / jaringan.")
         if (resetThreadIfNeeded()) {
-            loadThreadNew()
+            // P0-6: flow ini jalan di Default, tapi loadUrl wajib Main.
+            withContext(Dispatchers.Main) { loadThreadNew() }
             if (!waitReady(12_000)) throw MuseEngineException("Gagal membuka thread baru.")
         }
         val (baseCount, baseText, _) = pollChat()
@@ -418,7 +497,7 @@ class MuseWebEngine(context: Context) {
         var stable = 0
         var gotFirst = false
         while (System.currentTimeMillis() < deadline) {
-            delay(60)
+            delay(120)
             val (cnt, cur, hasStop) = pollChat()
             if (cur.isEmpty() || (cnt <= baseCount && cur == baseText)) {
                 if (System.currentTimeMillis() - sentAt > 14_000) {
@@ -443,7 +522,7 @@ class MuseWebEngine(context: Context) {
             }
         }
         if (!gotFirst) throw MuseEngineException("Timeout menunggu jawaban pertama Muse (40 dtk).")
-    }.flowOn(Dispatchers.Main)
+    }.flowOn(Dispatchers.Default)
 
     fun destroy() {
         runCatching {
