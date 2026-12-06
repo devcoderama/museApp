@@ -15,6 +15,11 @@ on:
     branches: [main, master]
   pull_request:
 
+# Publish ke Release butuh tulis (contents: write); tanpa ini
+# GITHUB_TOKEN hanya bisa baca dan langkah release akan gagal 403.
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -38,3 +43,19 @@ jobs:
         with:
           name: museApp-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+      # Setiap build main yang sukses: simpan APK debug di GitHub
+      # Releases (tag v0.3.0, diperbarui tiap build). Tidak jalan untuk
+      # pull request — hanya push ke main.
+      - name: Publish APK to GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.3.0
+          name: museApp v0.3 — UI ala Telegram
+          body: |
+            APK debug museApp v0.3 — UI ala Telegram, grup chat antar Muse,
+            sisa token + kedaluwarsa cookie di daftar obrolan.
+
+            File ini diperbarui otomatis setiap build di branch main berhasil.
+            Unduh `app-debug.apk`, instal di HP, lalu login muse.ai di dalam aplikasi.
+          files: app/build/outputs/apk/debug/app-debug.apk
