@@ -110,9 +110,34 @@ class MuseChatRepository(
         }
     }
 
-    fun streamChat(prompt: String, attachment: com.devcoderama.museapp.ui.Attachment? = null): Flow<String> {
+    /**
+     * Buka thread web untuk satu thread lokal (P0-4).
+     * - Punya webThreadId: load https://muse.ai/thread/<id>, tunggu ready.
+     * - Tidak punya (thread lama sebelum P0-4): mulai thread web baru — UI
+     * menampilkan banner "Thread lama — konteks web dimulai baru", jadi user
+     * tidak ditipu seolah konteks lamanya masih ada.
+     * Melempar MuseEngineException kalau halaman gagal siap, supaya
+     * ViewModel bisa menampilkannya sebagai error yang jelas.
+     */
+    suspend fun openThread(webThreadId: String?): Boolean {
+        val eng = requireEngine()
+        if (webThreadId.isNullOrBlank()) {
+            eng.loadThreadNew()
+            if (!eng.waitReady()) throw MuseEngineException("Gagal membuka thread baru.")
+            return true
+        }
+        if (!eng.openExistingThread(webThreadId)) {
+            throw MuseEngineException("Gagal membuka thread web muse.ai — cek login / jaringan.")
+        }
+        return true
+    }
+
+    /** ID thread web yang sedang terbuka (dari URL WebView — terisi setelah pesan pertama terkirim). */
+    suspend fun currentWebThreadId(): String? = requireEngine().currentWebThreadId()
+
+    fun streamChat(prompt: String, attachment: com.devcoderama.museapp.ui.Attachment? = null, webThreadId: String? = null): Flow<String> {
         val account = currentAccount ?: throw MuseEngineException("Belum ada akun — tambah akun dulu di tab Akun.")
-        return streamChatFor(account, prompt, attachment)
+        return streamChatFor(account, prompt, attachment, webThreadId)
     }
 
     /** Chat sebagai akun tertentu (bukan hanya akun terpilih) — dipakai grup. */
@@ -120,10 +145,17 @@ class MuseChatRepository(
         account: LocalMuseAccount,
         prompt: String,
         attachment: com.devcoderama.museapp.ui.Attachment? = null,
+        webThreadId: String? = null,
     ): Flow<String> {
         val eng = requireEngine()
         return kotlinx.coroutines.flow.flow {
             if (engineAccountId != account.id) switchTo(account)
+            // P0-4: switchTo() di atas selalu mendarat di /thread/new — jadi
+            // pastikan WebView kembali ke thread web yang benar SEBELUM kirim,
+            // kalau tidak jawaban Muse akan masuk ke thread web yang salah
+            // (tanpa konteks percakapan lama). Thread lama (null) dibiarkan
+            // di /thread/new, sesuai banner di UI.
+            if (!webThreadId.isNullOrBlank()) openThread(webThreadId)
             // Lampiran (v0.4): tempel dulu ke composer web; kalau halaman web
             // tidak menerima lampiran, kirim teks + catatan supaya Muse tetap
             // tahu ada file (file-nya tetap tampil lokal di bubble pengirim).

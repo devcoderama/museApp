@@ -85,6 +85,7 @@ fun ChatScreen(
 ) {
     val threads by chatVm.threads.collectAsState()
     val currentId by chatVm.currentThreadId.collectAsState()
+    val currentThread by chatVm.currentThread.collectAsState()
     val streaming by chatVm.streamingText.collectAsState()
     val generating by chatVm.isGenerating.collectAsState()
     val error by chatVm.error.collectAsState()
@@ -239,6 +240,22 @@ fun ChatScreen(
                     }
                 }
             } else {
+                // P0-4: thread lama (dibuat sebelum webThreadId disimpan) tidak
+                // punya konteks web — Muse menjawab sebagai percakapan baru.
+                // Banner kecil yang jujur soal itu, chat tetap diizinkan.
+                if (currentThread?.webThreadId == null) {
+                    GlassPanel(
+                        corner = 12.dp,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            s["legacy_thread_banner"],
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GlassColors.textSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
                 // Box agar tombol "ke bawah" bisa mengambang di atas daftar pesan.
                 Box(modifier = Modifier.weight(1f)) {
                     LazyColumn(

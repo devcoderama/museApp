@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Ignore
 import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -12,7 +13,10 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
@@ -23,7 +27,21 @@ data class ChatThreadEntity(
     val accountId: String? = null, // akun yang dipakai saat thread dibuat (info saja)
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
-)
+    /**
+     * ID thread web muse.ai — bagian <id> dari https://muse.ai/thread/<id>.
+     * null untuk thread yang dibuat sebelum P0-4 (thread lama): konteks web-nya
+     * tidak diketahui, jadi chat dilanjutkan sebagai thread web baru dan UI
+     * menampilkan banner jujur soal itu (lihat ChatScreen).
+     * Diisi setelah pesan pertama terkirim, saat URL WebView berubah dari
+     * /thread/new menjadi /thread/<id>.
+     */
+    val webThreadId: String? = null,
+) {
+    /** URL thread web-nya, atau null kalau belum diketahui (thread lama). */
+    @get:Ignore
+    val webThreadUrl: String?
+        get() = webThreadId?.let { "https://muse.ai/thread/$it" }
+}
 
 /**
  * Grup chat antar akun Muse — ala grup Telegram.
@@ -101,6 +119,24 @@ interface ChatDao {
     @Query("SELECT * FROM threads ORDER BY updatedAt DESC")
     fun threads(): Flow<List<ChatThreadEntity>>
 
+    @Query("SELECT * FROM threads WHERE id = :threadId")
+    suspend fun threadById(threadId: String): ChatThreadEntity?
+
+    @Query("UPDATE threads SET webThreadId = :webThreadId WHERE id = :threadId")
+    suspend fun setWebThreadId(threadId: String, webThreadId: String)
+
+    /**
+     * Sisipkan thread + pesan pertamanya dalam SATU transaksi Room (P0-4):
+     * kalau salah satu gagal, tidak ada thread lokal kosong yang tersisa.
+     * Dipakai ChatViewModel.send() untuk thread baru — setelah repo.newThread()
+     * berhasil membuka thread web.
+     */
+    @Transaction
+    suspend fun insertThreadWithMessage(thread: ChatThreadEntity, message: ChatMessageEntity) {
+        insertThread(thread)
+        insertMessage(message)
+    }
+
     @Query("SELECT * FROM messages WHERE threadId = :threadId ORDER BY createdAt ASC")
     fun messages(threadId: String): Flow<List<ChatMessageEntity>>
 
@@ -154,17 +190,30 @@ interface ChatDao {
 
 @Database(
     entities = [ChatThreadEntity::class, ChatMessageEntity::class, GroupEntity::class, GroupMessageEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
 
     companion object {
+        /**
+         * Migrasi 3 -> 4 (P0-4): tambah kolom webThreadId di tabel threads.
+         * Kolom nullable tanpa default — thread lama mendapat NULL dan tetap
+         * bisa dibuka (banner "Thread lama" di ChatScreen), riwayat chat
+         * tidak ada yang dihapus. JANGAN pakai fallbackToDestructiveMigration:
+         * itu akan menghapus seluruh riwayat saat skema berubah.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE threads ADD COLUMN webThreadId TEXT")
+            }
+        }
+
         @Volatile private var INSTANCE: AppDatabase? = null
         fun get(context: Context): AppDatabase = INSTANCE ?: synchronized(this) {
             INSTANCE ?: Room.databaseBuilder(context, AppDatabase::class.java, "museapp.db")
-                .fallbackToDestructiveMigration()
+                .addMigrations(MIGRATION_3_4)
                 .build().also { INSTANCE = it }
         }
     }

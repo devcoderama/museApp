@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -44,7 +45,21 @@ class ChatViewModel(
     fun openAccountChat(accountId: String) {
         store.select(accountId)
         _currentGroupId.value = null
-        _currentThreadId.value = threads.value.firstOrNull { it.accountId == accountId }?.id
+        val threadId = threads.value.firstOrNull { it.accountId == accountId }?.id
+        _currentThreadId.value = threadId
+        // P0-4: buka juga thread WEB-nya (bukan cuma salinan Room) supaya
+        // Muse menjawab dengan konteks percakapan lama.
+        if (threadId != null) openWebThreadFor(threadId)
+    }
+
+    /** Load URL thread web untuk satu thread lokal; gagalnya tampil sebagai error, bukan diam-diam. */
+    private fun openWebThreadFor(threadId: String) {
+        viewModelScope.launch {
+            runCatching {
+                val thread = db.chatDao().threadById(threadId) ?: return@launch
+                repo.openThread(thread.webThreadId)
+            }.onFailure { _error.value = it.message }
+        }
     }
 
     fun openGroup(groupId: String) {
@@ -124,6 +139,12 @@ class ChatViewModel(
     private val _currentThreadId = MutableStateFlow<String?>(null)
     val currentThreadId: StateFlow<String?> = _currentThreadId.asStateFlow()
 
+    /** Thread lokal yang sedang dibuka (untuk banner thread lama di ChatScreen). */
+    val currentThread: StateFlow<ChatThreadEntity?> =
+        combine(threads, _currentThreadId) { list, id ->
+            id?.let { list.firstOrNull { t -> t.id == id } }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     private val _streamingText = MutableStateFlow("")
     val streamingText: StateFlow<String> = _streamingText.asStateFlow()
 
@@ -136,10 +157,15 @@ class ChatViewModel(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    fun selectThread(id: String?) { _currentThreadId.value = id }
+    fun selectThread(id: String?) {
+        _currentThreadId.value = id
+        // P0-4: buka thread WEB-nya, jangan cuma ganti threadId lokal.
+        if (id != null) openWebThreadFor(id)
+    }
 
     fun newThread() {
         _currentThreadId.value = null
+        _error.value = null
         viewModelScope.launch {
             runCatching { repo.newThread() }.onFailure { _error.value = it.message }
         }
@@ -160,32 +186,57 @@ class ChatViewModel(
             _error.value = null
             _streamingText.value = ""
             try {
-                val isNew = _currentThreadId.value == null
-                val threadId = _currentThreadId.value ?: run {
+                val existingThread = _currentThreadId.value?.let { db.chatDao().threadById(it) }
+                // Thread milik akun lain: pilih akun itu dulu, supaya switch
+                // akun di repo terjadi sebelum thread web dibuka (bukan sesudah).
+                existingThread?.accountId?.let { ownerId ->
+                    if (ownerId != store.selectedAccount?.id) store.select(ownerId)
+                }
+                val threadId: String
+                val webThreadId: String?
+                if (existingThread == null) {
+                    // P0-4: buat thread WEB dulu — kalau repo.newThread()
+                    // gagal, JANGAN sisakan thread lokal kosong di database.
+                    // Thread lokal + pesan pertama lalu dibuat dalam SATU
+                    // transaksi Room (insertThreadWithMessage).
+                    repo.newThread()
                     val thread = ChatThreadEntity(
                         title = text.ifBlank { attachment?.name ?: "Lampiran" }.take(40),
                         accountId = store.selectedAccount?.id,
                     )
-                    db.chatDao().insertThread(thread)
+                    db.chatDao().insertThreadWithMessage(
+                        thread,
+                        ChatMessageEntity(
+                            threadId = thread.id, role = "user", content = text,
+                            attachmentUri = attachment?.uri?.toString(),
+                            attachmentType = attachment?.type,
+                            attachmentName = attachment?.name,
+                        ),
+                    )
                     _currentThreadId.value = thread.id
-                    thread.id
+                    threadId = thread.id
+                    webThreadId = null
+                } else {
+                    threadId = existingThread.id
+                    webThreadId = existingThread.webThreadId
+                    db.chatDao().insertMessage(
+                        ChatMessageEntity(
+                            threadId = threadId, role = "user", content = text,
+                            attachmentUri = attachment?.uri?.toString(),
+                            attachmentType = attachment?.type,
+                            attachmentName = attachment?.name,
+                        ),
+                    )
                 }
-                if (isNew) repo.newThread()
-                db.chatDao().insertMessage(
-                    ChatMessageEntity(
-                        threadId = threadId, role = "user", content = text,
-                        attachmentUri = attachment?.uri?.toString(),
-                        attachmentType = attachment?.type,
-                        attachmentName = attachment?.name,
-                    ),
-                )
                 // Riwayat multi-turn sudah ada di thread web muse.ai — kirim
                 // hanya prompt baru, dan simpan salinannya ke Room untuk dibaca offline.
+                // webThreadId diteruskan supaya repo membuka thread web yang
+                // benar sebelum kirim (bukan /thread/new yang kosong).
                 // streamChat meng-emit snapshot lengkap jawaban (P0-3):
                 // ganti teks streaming, jangan ditempel — kalau tidak,
                 // revisi jawaban Muse akan tampil dua kali di bubble.
                 val sb = StringBuilder()
-                repo.streamChat(text, attachment).collect { fullText ->
+                repo.streamChat(text, attachment, webThreadId).collect { fullText ->
                     sb.setLength(0)
                     sb.append(fullText)
                     _streamingText.value = fullText
@@ -195,6 +246,15 @@ class ChatViewModel(
                     db.chatDao().insertMessage(
                         ChatMessageEntity(threadId = threadId, role = "assistant", content = answer),
                     )
+                }
+                // P0-4: tangkap ID thread web yang dibuat muse.ai saat pesan
+                // pertama terkirim (/thread/new -> /thread/<id>), simpan ke
+                // Room supaya thread ini bisa dibuka lagi dengan konteksnya.
+                if (webThreadId == null) {
+                    val captured = runCatching { repo.currentWebThreadId() }.getOrNull()
+                    if (!captured.isNullOrBlank()) {
+                        db.chatDao().setWebThreadId(threadId, captured)
+                    }
                 }
                 db.chatDao().touchThread(threadId)
             } catch (e: Exception) {

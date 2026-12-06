@@ -143,6 +143,31 @@ class MuseWebEngine(context: Context) {
     /** Lampiran yang menunggu diserahkan ke file picker web (lihat attachFile). */
     private var pendingAttachment: Uri? = null
 
+    /**
+     * Sekali pakai (P0-4): streamChat() berikutnya tidak me-reset ke
+     * /thread/new. Diset oleh openExistingThread() saat membuka thread lama —
+     * tanpa ini, resetThreadIfNeeded() akan membuang konteks thread lama
+     * begitu bubble-nya sudah >= 24. Dikonsumsi (di-reset) di awal streamChat().
+     */
+    @Volatile
+    private var suppressNextThreadReset = false
+
+    companion object {
+        /**
+         * Ambil <id> dari URL https://muse.ai/thread/<id>.
+         * null untuk /thread/new, home, atau URL di luar pola itu.
+         * Fungsi murni (tanpa WebView) supaya mudah di-test.
+         */
+        fun parseWebThreadId(url: String?): String? {
+            if (url.isNullOrBlank()) return null
+            val path = runCatching { Uri.parse(url).path }.getOrNull() ?: return null
+            val seg = path.trim('/').split('/').filter { it.isNotEmpty() }
+            if (seg.size < 2 || seg[0] != "thread") return null
+            val id = seg[1]
+            return if (id == "new" || id.isBlank()) null else id
+        }
+    }
+
     /** true begitu onShowFileChooser terpanggil (tanda tombol lampiran bekerja). */
     @Volatile
     private var chooserFired = false
@@ -201,6 +226,28 @@ class MuseWebEngine(context: Context) {
     fun loadThreadNew() {
         checkMain()
         webView.loadUrl("https://muse.ai/thread/new")
+    }
+
+    /**
+     * Buka thread web yang sudah ada (P0-4): load https://muse.ai/thread/<id>
+     * lalu tunggu ready seperti biasa. Kalau WebView sudah berada di thread
+     * itu, jangan reload — supaya kirim pesan langsung setelah buka thread
+     * tidak me-reset halaman. Menyetel suppressNextThreadReset supaya
+     * streamChat() tidak melempar kita kembali ke /thread/new hanya karena
+     * thread lama itu sudah punya banyak bubble (>= 24).
+     */
+    suspend fun openExistingThread(webThreadId: String): Boolean {
+        if (currentWebThreadId() == webThreadId) return waitReady()
+        suppressNextThreadReset = true
+        withContext(Dispatchers.Main) {
+            webView.loadUrl("https://muse.ai/thread/$webThreadId")
+        }
+        return waitReady()
+    }
+
+    /** ID thread web yang sedang terbuka di WebView, atau null kalau di /thread/new. */
+    suspend fun currentWebThreadId(): String? = withContext(Dispatchers.Main) {
+        parseWebThreadId(webView.url)
     }
 
     fun loadHome() {
@@ -532,7 +579,11 @@ class MuseWebEngine(context: Context) {
      */
     fun streamChat(prompt: String, timeoutSec: Int = 300): Flow<String> = flow {
         if (!waitReady()) throw MuseEngineException("Halaman muse.ai tidak siap (textarea tidak muncul) — cek login / jaringan.")
-        if (resetThreadIfNeeded()) {
+        // P0-4: kalau baru saja membuka thread lama, JANGAN reset ke /thread/new.
+        // Flag dikonsumsi di sini — sekali pakai, stream berikutnya normal lagi.
+        val suppressReset = suppressNextThreadReset
+        suppressNextThreadReset = false
+        if (!suppressReset && resetThreadIfNeeded()) {
             // P0-6: flow ini jalan di Default, tapi loadUrl wajib Main.
             withContext(Dispatchers.Main) { loadThreadNew() }
             if (!waitReady(12_000)) throw MuseEngineException("Gagal membuka thread baru.")

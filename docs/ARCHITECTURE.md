@@ -67,10 +67,17 @@ diubah hanya file itu.
   muse.ai sendiri yang menyimpan riwayat. Aplikasi hanya menyimpan salinan
   pesan ke Room (untuk dibaca offline / daftar thread).
 - Thread baru (tombol `+`): `repo.newThread()` → navigasi ke `/thread/new`.
-  Thread lama di daftar aplikasi hanya membuka salinan Room-nya; melanjutkan
-  percakapan web yang lama dari thread itu belum didukung (thread web selalu
-  dimulai baru saat ganti thread lokal — dicatat sebagai keterbatasan).
-- Streaming: `MuseWebEngine.streamChat()` — polling 60ms, emit snapshot
+  Thread lokal menyimpan `webThreadId` (kolom Room, migrasi 3→4) — ID dari
+  URL `https://muse.ai/thread/<id>` yang ditangkap setelah pesan pertama
+  terkirim. Membuka thread lama me-load URL web itu (`repo.openThread()`),
+  jadi Muse menjawab dengan konteks percakapan lama; `streamChat()` tidak
+  me-reset thread yang baru dibuka ke `/thread/new`. Thread yang dibuat
+  sebelum fitur ini (`webThreadId` null) tetap bisa dibuka, tapi konteks
+  web-nya dimulai baru — ChatScreen menampilkan banner jujur soal itu.
+  Membuat thread baru bersifat atomik: thread web dibuat dulu, baru thread
+  lokal + pesan pertama disisipkan dalam satu transaksi Room — kalau
+  `newThread()` gagal, tidak ada thread lokal kosong yang tersisa.
+- Streaming: `MuseWebEngine.streamChat()` — polling 120ms, emit snapshot
   lengkap jawaban (konsumen mengganti teks, bukan menempel delta, supaya
   revisi jawaban Muse tidak tampil dua kali). Selesai kalau teks stabil
   >= 15 polling DAN >= 1 dtk tanpa token baru dengan tombol Stop sudah
