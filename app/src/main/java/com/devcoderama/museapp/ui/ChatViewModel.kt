@@ -74,6 +74,37 @@ class ChatViewModel(
 
     fun groupMessages(groupId: String) = db.chatDao().groupMessages(groupId)
 
+    /**
+     * Pagination (P1-5): akses halaman pesan tanpa load seluruh thread.
+     * PAGE_SIZE = 100 — cukup besar supaya scroll awal tidak bolak-balik
+     * query, cukup kecil supaya thread 500+ pesan tidak OOM. Pola pakai:
+     * muat latestMessages(PAGE_SIZE) dulu, lalu halaman lama dengan
+     * messagesPaged(threadId, PAGE_SIZE, offset) saat user scroll ke atas.
+     * messages()/groupMessages() (Flow penuh) dipertahankan untuk
+     * kompatibilitas — layar yang sudah memakainya tidak diubah di sini.
+     */
+    companion object {
+        const val MESSAGE_PAGE_SIZE = 100
+    }
+
+    suspend fun messagesPaged(threadId: String, limit: Int = MESSAGE_PAGE_SIZE, offset: Int = 0): List<ChatMessageEntity> =
+        db.chatDao().messagesPaged(threadId, limit, offset)
+
+    /** N pesan terbaru thread, sudah dalam urutan tampil (ASC). */
+    suspend fun latestMessages(threadId: String, limit: Int = MESSAGE_PAGE_SIZE): List<ChatMessageEntity> =
+        db.chatDao().latestMessages(threadId, limit).reversed()
+
+    suspend fun messageCount(threadId: String): Int = db.chatDao().messageCount(threadId)
+
+    suspend fun groupMessagesPaged(groupId: String, limit: Int = MESSAGE_PAGE_SIZE, offset: Int = 0): List<GroupMessageEntity> =
+        db.chatDao().groupMessagesPaged(groupId, limit, offset)
+
+    /** N pesan terbaru grup, sudah dalam urutan tampil (ASC). */
+    suspend fun latestGroupMessages(groupId: String, limit: Int = MESSAGE_PAGE_SIZE): List<GroupMessageEntity> =
+        db.chatDao().latestGroupMessages(groupId, limit).reversed()
+
+    suspend fun groupMessageCount(groupId: String): Int = db.chatDao().groupMessageCount(groupId)
+
     fun createGroup(title: String, memberIds: List<String>) {
         if (memberIds.isEmpty()) return
         viewModelScope.launch {

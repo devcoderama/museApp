@@ -71,7 +71,7 @@ data class GroupEntity(
         childColumns = ["groupId"],
         onDelete = ForeignKey.CASCADE,
     )],
-    indices = [Index("groupId")],
+    indices = [Index("groupId"), Index(value = ["groupId", "createdAt"])],
 )
 data class GroupMessageEntity(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
@@ -98,7 +98,7 @@ data class GroupMessageEntity(
         childColumns = ["threadId"],
         onDelete = ForeignKey.CASCADE,
     )],
-    indices = [Index("threadId")],
+    indices = [Index("threadId"), Index(value = ["threadId", "createdAt"])],
 )
 data class ChatMessageEntity(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
@@ -140,6 +140,24 @@ interface ChatDao {
     @Query("SELECT * FROM messages WHERE threadId = :threadId ORDER BY createdAt ASC")
     fun messages(threadId: String): Flow<List<ChatMessageEntity>>
 
+    /**
+     * Pagination (P1-5): muat pesan per halaman, jangan load semua pesan
+     * sekaligus untuk thread panjang (500+ pesan). Halaman diurutkan
+     * ASC seperti messages() — pemanggil menambah offset per halaman.
+     * Untuk layar chat, lebih baik mulai dari [latestMessages] (N pesan
+     * terbaru) lalu muat halaman lama ke atas dengan offset membesar.
+     */
+    @Query("SELECT * FROM messages WHERE threadId = :threadId ORDER BY createdAt ASC LIMIT :limit OFFSET :offset")
+    suspend fun messagesPaged(threadId: String, limit: Int, offset: Int): List<ChatMessageEntity>
+
+    /** N pesan terbaru saja (diurutkan DESC — pemanggil balik urutannya untuk tampil). */
+    @Query("SELECT * FROM messages WHERE threadId = :threadId ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun latestMessages(threadId: String, limit: Int): List<ChatMessageEntity>
+
+    /** Jumlah pesan thread — untuk menghitung jumlah halaman / offset. */
+    @Query("SELECT COUNT(*) FROM messages WHERE threadId = :threadId")
+    suspend fun messageCount(threadId: String): Int
+
     @Query("SELECT * FROM messages WHERE threadId = :threadId ORDER BY createdAt ASC LIMIT :limit")
     suspend fun lastMessages(threadId: String, limit: Int): List<ChatMessageEntity>
 
@@ -169,6 +187,18 @@ interface ChatDao {
     @Query("SELECT * FROM group_messages WHERE groupId = :groupId ORDER BY createdAt ASC")
     fun groupMessages(groupId: String): Flow<List<GroupMessageEntity>>
 
+    /** Pagination grup (P1-5) — sama seperti [messagesPaged], per grup. */
+    @Query("SELECT * FROM group_messages WHERE groupId = :groupId ORDER BY createdAt ASC LIMIT :limit OFFSET :offset")
+    suspend fun groupMessagesPaged(groupId: String, limit: Int, offset: Int): List<GroupMessageEntity>
+
+    /** N pesan grup terbaru saja (DESC — pemanggil balik urutannya untuk tampil). */
+    @Query("SELECT * FROM group_messages WHERE groupId = :groupId ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun latestGroupMessages(groupId: String, limit: Int): List<GroupMessageEntity>
+
+    /** Jumlah pesan grup — untuk menghitung jumlah halaman / offset. */
+    @Query("SELECT COUNT(*) FROM group_messages WHERE groupId = :groupId")
+    suspend fun groupMessageCount(groupId: String): Int
+
     @Query("SELECT * FROM group_messages WHERE groupId = :groupId ORDER BY createdAt DESC LIMIT 1")
     suspend fun lastGroupMessage(groupId: String): GroupMessageEntity?
 
@@ -190,7 +220,7 @@ interface ChatDao {
 
 @Database(
     entities = [ChatThreadEntity::class, ChatMessageEntity::class, GroupEntity::class, GroupMessageEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -210,10 +240,28 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migrasi 4 -> 5 (P1-5): tambah indeks komposit createdAt.
+         * Nama indeks HARUS sama persis dengan yang dihasilkan Room dari
+         * @Entity indices di atas (`index_<tabel>_<kolom>_<kolom>`),
+         * kalau tidak Room menolak skema hasil migrasi saat validasi.
+         * CREATE INDEX ... IF NOT EXISTS supaya migrasi idempotent.
+         * Indeks membuat ORDER BY createdAt + LIMIT/OFFSET (pagination)
+         * tidak lagi full-scan tabel messages/group_messages di thread
+         * panjang. Tidak ada kolom yang diubah/dihapus — riwayat chat
+         * utuh, dan fallbackToDestructiveMigration tetap TIDAK dipakai.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_messages_threadId_createdAt ON messages (threadId, createdAt)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_group_messages_groupId_createdAt ON group_messages (groupId, createdAt)")
+            }
+        }
+
         @Volatile private var INSTANCE: AppDatabase? = null
         fun get(context: Context): AppDatabase = INSTANCE ?: synchronized(this) {
             INSTANCE ?: Room.databaseBuilder(context, AppDatabase::class.java, "museapp.db")
-                .addMigrations(MIGRATION_3_4)
+                .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                 .build().also { INSTANCE = it }
         }
     }

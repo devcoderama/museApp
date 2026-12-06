@@ -77,6 +77,14 @@ diubah hanya file itu.
   Membuat thread baru bersifat atomik: thread web dibuat dulu, baru thread
   lokal + pesan pertama disisipkan dalam satu transaksi Room — kalau
   `newThread()` gagal, tidak ada thread lokal kosong yang tersisa.
+- Riwayat lokal (Room v5): `messages` dan `group_messages` punya indeks
+  komposit `(threadId/groupId, createdAt)` (migrasi 4→5, hanya tambah
+  indeks — tidak ada data yang dihapus; `fallbackToDestructiveMigration`
+  tidak dipakai). Pesan dibaca per halaman lewat
+  `messagesPaged(threadId, limit, offset)` / `latestMessages()` dan
+  padanannya untuk grup (`ChatViewModel.MESSAGE_PAGE_SIZE = 100`), supaya
+  thread 500+ pesan tidak di-load sekaligus. `messages()` Flow penuh
+  masih ada untuk kompatibilitas.
 - Streaming: `MuseWebEngine.streamChat()` — polling 120ms, emit snapshot
   lengkap jawaban (konsumen mengganti teks, bukan menempel delta, supaya
   revisi jawaban Muse tidak tampil dua kali). Selesai kalau teks stabil
