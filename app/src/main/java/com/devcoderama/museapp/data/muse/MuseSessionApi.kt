@@ -51,8 +51,15 @@ data class SessionResult(
  */
 class MuseSessionApi(
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        // Timeout 30 dtk (dulu 12 dtk): di data seluler lambat, handshake
+        // TLS + respons JSON kecil saja bisa makan belasan detik — dengan
+        // 12 dtk, "Tes sesi" sering gagal nyambung padahal browser di HP
+        // yang sama bisa membuka muse.ai (browser tidak punya batas
+        // seketat ini). 30 dtk masih cukup cepat untuk gagal yang beneran
+        // (tidak ada jaringan / DNS mati) dan tidak mengubah logika wake.
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .followRedirects(false)
         .build(),
 ) {
