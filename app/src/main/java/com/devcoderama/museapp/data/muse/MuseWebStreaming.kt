@@ -98,7 +98,7 @@ internal class MuseWebStreaming(private val engine: MuseWebEngine) {
      */
     suspend fun stopChat(): Boolean {
         val js = """(function(){
-            var b=${Dom.STOP_BUTTON_QUERY};
+            var b=${MuseWebEngine.Dom.STOP_BUTTON_QUERY};
             if(!b)return 'not-found';
             b.click();return 'clicked';
         })()"""
@@ -107,12 +107,12 @@ internal class MuseWebStreaming(private val engine: MuseWebEngine) {
 
     suspend fun sendPrompt(prompt: String): Boolean {
         withContext(Dispatchers.Main) {
-            engine.eval("""(function(){var ta=${Dom.TEXTAREA_QUERY};
+            engine.eval("""(function(){var ta=${MuseWebEngine.Dom.TEXTAREA_QUERY};
                 if(ta){ta.scrollIntoView({block:'center'});ta.focus();}})()""")
         }
         delay(100)
         // React prototype setter + event input/change — persis engine.py _send().
-        val setterJs = "(function(t){var ta=${Dom.TEXTAREA_QUERY};" +
+        val setterJs = "(function(t){var ta=${MuseWebEngine.Dom.TEXTAREA_QUERY};" +
             "if(!ta)return 0;ta.focus();" +
             "var s=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;" +
             "s.call(ta,t);" +
@@ -128,24 +128,24 @@ internal class MuseWebStreaming(private val engine: MuseWebEngine) {
         }
         // Fallback: Enter di textarea.
         withContext(Dispatchers.Main) {
-            engine.eval("""(function(){var ta=${Dom.TEXTAREA_QUERY};
+            engine.eval("""(function(){var ta=${MuseWebEngine.Dom.TEXTAREA_QUERY};
                 if(!ta)return;ta.focus();
                 ta.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true}));
                 ta.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',bubbles:true}));})()""")
         }
         delay(1000)
-        val stillThere = engine.evalString("(${Dom.TEXTAREA_QUERY}||{value:''}).value")?.isNotEmpty() ?: true
+        val stillThere = engine.evalString("(${MuseWebEngine.Dom.TEXTAREA_QUERY}||{value:''}).value")?.isNotEmpty() ?: true
         return !stillThere
     }
 
     suspend fun resetThreadIfNeeded(): Boolean {
         val js = """(function(){
-            var d=document.querySelector('${Dom.DIALOG_ROLE_ONLY}');
-            if(d){var b=d.querySelector('${Dom.DIALOG_CLOSE_BUTTON_ANY}');if(b)b.click();}
-            var scope=${Dom.CHAT_SCOPE_QUERY};
-            var bubbleCount=scope?scope.querySelectorAll('${Dom.BUBBLE}').length:0;
-            var hasAtts=document.querySelectorAll('${Dom.ATTACHMENT_TESTID_PREFIX}').length>0;
-            var hasStop=!!(${Dom.STOP_BUTTON_QUERY});
+            var d=document.querySelector('${MuseWebEngine.Dom.DIALOG_ROLE_ONLY}');
+            if(d){var b=d.querySelector('${MuseWebEngine.Dom.DIALOG_CLOSE_BUTTON_ANY}');if(b)b.click();}
+            var scope=${MuseWebEngine.Dom.CHAT_SCOPE_QUERY};
+            var bubbleCount=scope?scope.querySelectorAll('${MuseWebEngine.Dom.BUBBLE}').length:0;
+            var hasAtts=document.querySelectorAll('${MuseWebEngine.Dom.ATTACHMENT_TESTID_PREFIX}').length>0;
+            var hasStop=!!(${MuseWebEngine.Dom.STOP_BUTTON_QUERY});
             var bodyTxt=document.body?(document.body.innerText||''):'';
             var hasStuck=bodyTxt.indexOf('Still sending')!==-1||bodyTxt.indexOf('Connecting...')!==-1;
             if(hasStop||hasStuck||hasAtts)return true;

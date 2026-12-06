@@ -185,106 +185,113 @@ class MuseWebEngine(context: Context) {
         // Ambang stabil/selesai tinggal di StreamSnapshotTracker (P1-8)
         // — satu sumber kebenaran, supaya engine dan test tidak menyimpang.
 
+    }
+
+    /**
+     * Selector DOM muse.ai — SATU-SATUNYA tempat selector ditulis (P2-1).
+     *
+     * muse.ai tidak punya API chat, jadi engine mengotomasi halaman
+     * web-nya lewat selector CSS (textarea, tombol Kirim/Stop, bubble,
+     * dialog, menu Settings). Kalau muse.ai mengubah UI-nya, yang perlu
+     * diedit HANYA konstanta di sini — semua snippet JS di bawah memakai
+     * interpolasi ${MuseWebEngine.Dom.X}, tidak ada lagi string selector yang ditulis
+     * langsung di JS. Ekspresi JS yang dipakai di lebih dari satu tempat
+     * (trio tombol Stop, scope chat, query textarea/dialog) juga
+     * didefinisikan sekali di sini supaya strukturnya tidak duplikat.
+     *
+     * Aturan: jangan tulis literal selector di snippet JS; tambah
+     * konstanta di sini dulu, lalu pakai lewat interpolasi.
+     *
+     * Catatan: dulu file ini punya DUA blok companion object (satu untuk
+     * parseWebThreadId, satu untuk TAG) — itu tidak legal di Kotlin
+     * (hanya satu companion object per class) dan lolos tanpa terdeteksi
+     * karena CI lama gagal lebih dulu di lint. P2-1 menggabungkannya
+     * menjadi satu companion object.
+     *
+     * Dom sengaja BUKAN di dalam companion object: object yang bersarang
+     * di dalam companion tidak bisa di-resolve sebagai MuseWebEngine.Dom
+     * dari file lain (CI: 35x "Unresolved reference 'Dom'" di
+     * MuseWebAttachments/MuseWebQuota/MuseWebStreaming). Sebagai object
+     * bersarang langsung di class, MuseWebEngine.Dom.X resolve normal.
+     */
+    object Dom {
+        // --- Composer: textarea ---
+        /** Kotak input chat. */
+        const val TEXTAREA = "textarea"
+        /** document.querySelector('textarea') — dipakai ready/send/fallback. */
+        const val TEXTAREA_QUERY = "document.querySelector('${TEXTAREA}')"
+        /** document.querySelectorAll('textarea') — cari textarea yang terlihat. */
+        const val TEXTAREA_ALL_QUERY = "document.querySelectorAll('${TEXTAREA}')"
+
+        // --- Hydration shell ---
+        /** Nama atribut status hydration shell muse.ai. */
+        const val HYDRATION_STATE_ATTR = "data-hatch-shell-hydration-state"
+        /** Selector elemen status hydration. */
+        const val HYDRATION_STATE = "[${HYDRATION_STATE_ATTR}]"
+
+        // --- Chat: scope, bubble, lampiran ---
+        /** Scope kolom chat (fallback: document.body). */
+        const val CHAT_SCOPE = """main,[class*="chat-scroll"],[class*="hatch-chat-scroll"]"""
+        /** Ekspresi JS scope chat — dipakai pollJs, resetThreadIfNeeded(). */
+        const val CHAT_SCOPE_QUERY = "document.querySelector('${CHAT_SCOPE}')||document.body"
+        /** Kandidat container scroll di dalam scope. */
+        const val SCROLL_CANDIDATE = """[class*="scroll"]"""
+        /** Bubble pesan (grup chat Muse). */
+        const val BUBBLE = """div[class*="hatch-chat-groupable-bubble"]"""
+        /** Class penanda bubble jawaban Muse (bukan user). */
+        const val AGENT_BUBBLE_CLASS = "hatch-agent-bubble-bg"
+        /** Prefix data-testid presentasi lampiran di bubble. */
+        const val ATTACHMENT_TESTID_PREFIX = """[data-testid^="hatch-chat-attachment-presentation-"]"""
+
+        // --- Composer: tombol Stop ---
+        const val STOP_TESTID = """[data-testid="hatch-composer-stop-button"]"""
+        const val STOP_ARIA_EN = """button[aria-label*="Stop" i]"""
+        const val STOP_ARIA_JA = """button[aria-label*="停止"]"""
         /**
-         * Selector DOM muse.ai — SATU-SATUNYA tempat selector ditulis (P2-1).
-         *
-         * muse.ai tidak punya API chat, jadi engine mengotomasi halaman
-         * web-nya lewat selector CSS (textarea, tombol Kirim/Stop, bubble,
-         * dialog, menu Settings). Kalau muse.ai mengubah UI-nya, yang perlu
-         * diedit HANYA konstanta di sini — semua snippet JS di bawah memakai
-         * interpolasi ${Dom.X}, tidak ada lagi string selector yang ditulis
-         * langsung di JS. Ekspresi JS yang dipakai di lebih dari satu tempat
-         * (trio tombol Stop, scope chat, query textarea/dialog) juga
-         * didefinisikan sekali di sini supaya strukturnya tidak duplikat.
-         *
-         * Aturan: jangan tulis literal selector di snippet JS; tambah
-         * konstanta di sini dulu, lalu pakai lewat interpolasi.
-         *
-         * Catatan: dulu file ini punya DUA blok companion object (satu untuk
-         * parseWebThreadId, satu untuk TAG) — itu tidak legal di Kotlin
-         * (hanya satu companion object per class) dan lolos tanpa terdeteksi
-         * karena CI lama gagal lebih dulu di lint. P2-1 menggabungkannya
-         * menjadi satu companion object ini.
+         * Ekspresi JS "tombol Stop" — dipakai pollJs, stopChat(),
+         * resetThreadIfNeeded(). Mengembalikan elemen tombol atau null.
          */
-        object Dom {
-            // --- Composer: textarea ---
-            /** Kotak input chat. */
-            const val TEXTAREA = "textarea"
-            /** document.querySelector('textarea') — dipakai ready/send/fallback. */
-            const val TEXTAREA_QUERY = "document.querySelector('${TEXTAREA}')"
-            /** document.querySelectorAll('textarea') — cari textarea yang terlihat. */
-            const val TEXTAREA_ALL_QUERY = "document.querySelectorAll('${TEXTAREA}')"
+        const val STOP_BUTTON_QUERY = """document.querySelector('${STOP_TESTID}')
+||document.querySelector('${STOP_ARIA_EN}')
+||document.querySelector('${STOP_ARIA_JA}')"""
 
-            // --- Hydration shell ---
-            /** Nama atribut status hydration shell muse.ai. */
-            const val HYDRATION_STATE_ATTR = "data-hatch-shell-hydration-state"
-            /** Selector elemen status hydration. */
-            const val HYDRATION_STATE = "[${HYDRATION_STATE_ATTR}]"
+        // --- Composer: tombol Kirim ---
+        /** Pola aria-label / teks tombol Kirim (sumber regex JS, tanpa /.../i). */
+        const val SEND_LABEL_PATTERN = """^(?:send(?:\\s+message)?|发送(?:消息)?|發送(?:訊息)?|傳送(?:訊息)?|送出)$"""
+        /** Pola data-testid tombol Kirim (sumber regex JS, tanpa /.../i). */
+        const val SEND_TESTID_PATTERN = """^(?:hatch-composer-send-button|composer-send-button|send-button)$"""
+        /** Elemen yang tidak boleh dianggap tombol Kirim (closest). */
+        const val SEND_EXCLUSION = """aside,nav,[role="navigation"],div[class*="chat-user-bubble"],div[class*="group/msg"],${BUBBLE}"""
+        /** Batas pencarian tombol Kirim ke atas (matches). */
+        const val SEND_BOUNDARY = """form,main,[role="main"]"""
 
-            // --- Chat: scope, bubble, lampiran ---
-            /** Scope kolom chat (fallback: document.body). */
-            const val CHAT_SCOPE = """main,[class*="chat-scroll"],[class*="hatch-chat-scroll"]"""
-            /** Ekspresi JS scope chat — dipakai pollJs, resetThreadIfNeeded(). */
-            const val CHAT_SCOPE_QUERY = "document.querySelector('${CHAT_SCOPE}')||document.body"
-            /** Kandidat container scroll di dalam scope. */
-            const val SCROLL_CANDIDATE = """[class*="scroll"]"""
-            /** Bubble pesan (grup chat Muse). */
-            const val BUBBLE = """div[class*="hatch-chat-groupable-bubble"]"""
-            /** Class penanda bubble jawaban Muse (bukan user). */
-            const val AGENT_BUBBLE_CLASS = "hatch-agent-bubble-bg"
-            /** Prefix data-testid presentasi lampiran di bubble. */
-            const val ATTACHMENT_TESTID_PREFIX = """[data-testid^="hatch-chat-attachment-presentation-"]"""
+        // --- Tombol umum / file picker ---
+        /** Semua tombol (dipakai cari tombol lampiran + tombol Kirim). */
+        const val BUTTONS = """button,[role="button"]"""
+        /** Input file tersembunyi composer (fallback tombol lampiran). */
+        const val FILE_INPUT = "input[type=file]"
 
-            // --- Composer: tombol Stop ---
-            const val STOP_TESTID = """[data-testid="hatch-composer-stop-button"]"""
-            const val STOP_ARIA_EN = """button[aria-label*="Stop" i]"""
-            const val STOP_ARIA_JA = """button[aria-label*="停止"]"""
-            /**
-             * Ekspresi JS "tombol Stop" — dipakai pollJs, stopChat(),
-             * resetThreadIfNeeded(). Mengembalikan elemen tombol atau null.
-             */
-            const val STOP_BUTTON_QUERY = """document.querySelector('${STOP_TESTID}')
-    ||document.querySelector('${STOP_ARIA_EN}')
-    ||document.querySelector('${STOP_ARIA_JA}')"""
-
-            // --- Composer: tombol Kirim ---
-            /** Pola aria-label / teks tombol Kirim (sumber regex JS, tanpa /.../i). */
-            const val SEND_LABEL_PATTERN = """^(?:send(?:\\s+message)?|发送(?:消息)?|發送(?:訊息)?|傳送(?:訊息)?|送出)$"""
-            /** Pola data-testid tombol Kirim (sumber regex JS, tanpa /.../i). */
-            const val SEND_TESTID_PATTERN = """^(?:hatch-composer-send-button|composer-send-button|send-button)$"""
-            /** Elemen yang tidak boleh dianggap tombol Kirim (closest). */
-            const val SEND_EXCLUSION = """aside,nav,[role="navigation"],div[class*="chat-user-bubble"],div[class*="group/msg"],${BUBBLE}"""
-            /** Batas pencarian tombol Kirim ke atas (matches). */
-            const val SEND_BOUNDARY = """form,main,[role="main"]"""
-
-            // --- Tombol umum / file picker ---
-            /** Semua tombol (dipakai cari tombol lampiran + tombol Kirim). */
-            const val BUTTONS = """button,[role="button"]"""
-            /** Input file tersembunyi composer (fallback tombol lampiran). */
-            const val FILE_INPUT = "input[type=file]"
-
-            // --- Dialog / menu Settings (kuota) ---
-            /** Dialog modal apa pun (Settings / General). */
-            const val DIALOG = "[role=dialog],[aria-modal=true]"
-            /** document.querySelectorAll(...) dialog — dipakai quotaDialogJs/CloseJs. */
-            const val DIALOG_QUERY_ALL = "document.querySelectorAll('${DIALOG}')"
-            /** Dialog saja (tanpa aria-modal) — dipakai resetThreadIfNeeded(). */
-            const val DIALOG_ROLE_ONLY = """[role="dialog"]"""
-            /** Tombol tutup dialog (Settings). */
-            const val DIALOG_CLOSE_BUTTON = """button[aria-label*="close" i],button[aria-label*="Close"]"""
-            /** Tombol tutup dialog apa pun (reset thread). */
-            const val DIALOG_CLOSE_BUTTON_ANY = """button[aria-label*="close" i],button"""
-            /** Tombol "more" di dock (membuka menu Settings). */
-            const val DOCK_MORE = """[data-testid="hatch-dock-more"]"""
-            /** Item menu (dropdown Settings). */
-            const val MENU_ITEM = "[role=menuitem]"
-            /** Anak item menu yang teksnya dicek. */
-            const val MENU_ITEM_CHILD = "span,div"
-            /** Tombol/teks di dalam menu dropdown. */
-            const val MENU_BUTTONS = "[role=menu] button,[role=menu] span,[role=menu] div"
-            /** Label menu Settings (isi array JS, tanpa [ ]). */
-            const val SETTINGS_LABELS_JS = "'Settings','設定','设置'"
-        }
+        // --- Dialog / menu Settings (kuota) ---
+        /** Dialog modal apa pun (Settings / General). */
+        const val DIALOG = "[role=dialog],[aria-modal=true]"
+        /** document.querySelectorAll(...) dialog — dipakai quotaDialogJs/CloseJs. */
+        const val DIALOG_QUERY_ALL = "document.querySelectorAll('${DIALOG}')"
+        /** Dialog saja (tanpa aria-modal) — dipakai resetThreadIfNeeded(). */
+        const val DIALOG_ROLE_ONLY = """[role="dialog"]"""
+        /** Tombol tutup dialog (Settings). */
+        const val DIALOG_CLOSE_BUTTON = """button[aria-label*="close" i],button[aria-label*="Close"]"""
+        /** Tombol tutup dialog apa pun (reset thread). */
+        const val DIALOG_CLOSE_BUTTON_ANY = """button[aria-label*="close" i],button"""
+        /** Tombol "more" di dock (membuka menu Settings). */
+        const val DOCK_MORE = """[data-testid="hatch-dock-more"]"""
+        /** Item menu (dropdown Settings). */
+        const val MENU_ITEM = "[role=menuitem]"
+        /** Anak item menu yang teksnya dicek. */
+        const val MENU_ITEM_CHILD = "span,div"
+        /** Tombol/teks di dalam menu dropdown. */
+        const val MENU_BUTTONS = "[role=menu] button,[role=menu] span,[role=menu] div"
+        /** Label menu Settings (isi array JS, tanpa [ ]). */
+        const val SETTINGS_LABELS_JS = "'Settings','設定','设置'"
     }
 
     /** true begitu onShowFileChooser terpanggil (tanda tombol lampiran bekerja). Internal: dipakai [MuseWebAttachments]. */
