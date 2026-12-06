@@ -1,7 +1,11 @@
 package com.devcoderama.museapp.data.muse
 
 import com.devcoderama.museapp.data.local.AccountQuota
+import com.devcoderama.museapp.data.local.AppDatabase
+import com.devcoderama.museapp.data.local.ChatMessageEntity
+import com.devcoderama.museapp.data.local.ChatThreadEntity
 import com.devcoderama.museapp.data.local.GroupEntity
+import com.devcoderama.museapp.data.local.GroupMessageEntity
 import com.devcoderama.museapp.data.local.LocalAccountStore
 import com.devcoderama.museapp.data.local.LocalMuseAccount
 import com.devcoderama.museapp.data.local.parseQuotaText
@@ -25,6 +29,7 @@ import kotlinx.coroutines.withContext
  */
 class MuseChatRepository(
     private val store: LocalAccountStore,
+    private val db: AppDatabase,
     private val sessionApi: MuseSessionApi = MuseSessionApi(),
 ) {
     var engine: MuseWebEngine? = null
@@ -56,6 +61,87 @@ class MuseChatRepository(
         )
 
     val currentAccount: LocalMuseAccount? get() = store.selectedAccount
+
+    // ---------- Akses data lokal (P2-6) ----------
+    // Satu-satunya jalur ViewModel ke Room: ViewModel tidak lagi memegang
+    // DAO / AppDatabase — semua baca-tulis thread, pesan, dan grup lewat
+    // sini. Tiap metode hanya meneruskan ke ChatDao tanpa logika tambahan,
+    // supaya perilaku penyimpanan (termasuk transaksi insertThreadWithMessage)
+    // tidak berubah sedikit pun. Pengecualian yang disengaja: TIDAK ada
+    // .reversed() di sini — DAO latestMessages mengembalikan DESC dan
+    // ViewModel membalikkannya sendiri ke ASC seperti sebelumnya.
+
+    /** Daftar thread 1:1 (Flow) — dipakai ChatViewModel.threads. */
+    fun threads(): Flow<List<ChatThreadEntity>> = db.chatDao().threads()
+
+    /** Daftar grup (Flow) — dipakai ChatViewModel.groups. */
+    fun groups(): Flow<List<GroupEntity>> = db.chatDao().groups()
+
+    suspend fun threadById(threadId: String): ChatThreadEntity? = db.chatDao().threadById(threadId)
+
+    suspend fun groupById(groupId: String): GroupEntity? = db.chatDao().groupById(groupId)
+
+    /** Pesan satu thread (Flow) — null threadId ditangani ViewModel dengan flow kosong. */
+    fun messages(threadId: String): Flow<List<ChatMessageEntity>> = db.chatDao().messages(threadId)
+
+    /** Pesan satu grup (Flow). */
+    fun groupMessages(groupId: String): Flow<List<GroupMessageEntity>> = db.chatDao().groupMessages(groupId)
+
+    /** Pesan terakhir satu thread (DESC LIMIT 1) — pratinjau daftar chat (P2-2). */
+    suspend fun lastMessage(threadId: String): ChatMessageEntity? = db.chatDao().lastMessage(threadId)
+
+    /** Pesan terakhir semua thread satu akun (join, DESC LIMIT 1) — dipakai lastMessageByAccount (P2-2). */
+    suspend fun lastMessageForAccount(accountId: String): ChatMessageEntity? = db.chatDao().lastMessageForAccount(accountId)
+
+    /** Pesan terakhir satu grup (DESC LIMIT 1) — dipakai lastGroupMessageByGroup (P2-2). */
+    suspend fun lastGroupMessage(groupId: String): GroupMessageEntity? = db.chatDao().lastGroupMessage(groupId)
+
+    /** Pagination pesan (P1-5): halaman ke-`offset`, `limit` pesan. */
+    suspend fun messagesPaged(threadId: String, limit: Int, offset: Int): List<ChatMessageEntity> =
+        db.chatDao().messagesPaged(threadId, limit, offset)
+
+    /** N pesan terbaru thread (DESC dari DAO; ViewModel membalik ke ASC untuk tampil). */
+    suspend fun latestMessages(threadId: String, limit: Int): List<ChatMessageEntity> =
+        db.chatDao().latestMessages(threadId, limit)
+
+    suspend fun messageCount(threadId: String): Int = db.chatDao().messageCount(threadId)
+
+    /** Pagination pesan grup (P1-5). */
+    suspend fun groupMessagesPaged(groupId: String, limit: Int, offset: Int): List<GroupMessageEntity> =
+        db.chatDao().groupMessagesPaged(groupId, limit, offset)
+
+    /** N pesan terbaru grup (DESC dari DAO; ViewModel membalik ke ASC untuk tampil). */
+    suspend fun latestGroupMessages(groupId: String, limit: Int): List<GroupMessageEntity> =
+        db.chatDao().latestGroupMessages(groupId, limit)
+
+    suspend fun groupMessageCount(groupId: String): Int = db.chatDao().groupMessageCount(groupId)
+
+    /**
+     * Thread + pesan pertama dalam SATU transaksi Room (P0-4) — dipakai
+     * saat thread baru dibuat, supaya tidak ada thread lokal kosong kalau
+     * salah satu sisipan gagal.
+     */
+    suspend fun insertThreadWithMessage(thread: ChatThreadEntity, message: ChatMessageEntity) =
+        db.chatDao().insertThreadWithMessage(thread, message)
+
+    suspend fun insertMessage(message: ChatMessageEntity) = db.chatDao().insertMessage(message)
+
+    suspend fun insertGroup(group: GroupEntity) = db.chatDao().insertGroup(group)
+
+    suspend fun insertGroupMessage(message: GroupMessageEntity) = db.chatDao().insertGroupMessage(message)
+
+    suspend fun updateGroup(group: GroupEntity) = db.chatDao().updateGroup(group)
+
+    suspend fun deleteGroup(groupId: String) = db.chatDao().deleteGroup(groupId)
+
+    suspend fun deleteThread(threadId: String) = db.chatDao().deleteThread(threadId)
+
+    suspend fun touchThread(threadId: String) = db.chatDao().touchThread(threadId)
+
+    suspend fun touchGroup(groupId: String) = db.chatDao().touchGroup(groupId)
+
+    suspend fun setWebThreadId(threadId: String, webThreadId: String) =
+        db.chatDao().setWebThreadId(threadId, webThreadId)
 
     /** Pindah akun: set cookie akun itu di WebView + load thread baru. */
     suspend fun switchTo(account: LocalMuseAccount) {

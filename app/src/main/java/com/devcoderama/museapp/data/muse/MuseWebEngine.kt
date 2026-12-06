@@ -13,19 +13,14 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import org.json.JSONTokener
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -34,50 +29,7 @@ import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 
-/**
- * Hapus HANYA cookie muse.ai (P0-6). Dipakai bersama oleh MuseWebEngine
- * (ganti akun) dan LoginWebViewScreen (login akun baru), supaya cookie /
- * sesi domain lain di aplikasi tidak ikut terhapus.
- *
- * CookieManager tidak punya API "hapus cookie satu host saja", jadi tiap
- * nama cookie yang terlihat di https://muse.ai di-expire satu per satu
- * (nilai kosong + Expires masa lalu + Max-Age=0), sekali sebagai cookie
- * host-only dan sekali sebagai cookie Domain=.muse.ai — supaya varian
- * keduanya terhapus. Nama sesi yang dikenal (hatch_sess, hatch_vml)
- * selalu di-expire juga, walau getCookie() tidak mengembalikannya.
- * Tidak pernah memanggil removeAllCookies().
- */
-suspend fun clearMuseAiCookies() {
-    withContext(Dispatchers.Main) {
-        val manager = CookieManager.getInstance()
-        val raw = manager.getCookie("https://muse.ai").orEmpty()
-        val parsedNames = raw.split(';').mapNotNull { part ->
-            val p = part.trim()
-            if ("=" !in p) null else p.substringBefore("=").trim()
-        }.filter { it.isNotEmpty() }
-        // Nama sesi yang dikenal selalu di-expire, walau tidak terlihat
-        // di getCookie() saat ini (mis. sudah kedaluwarsa parsial).
-        val names = (parsedNames + listOf("hatch_sess", "hatch_vml")).distinct()
-        for (name in names) {
-            val expired = "Thu, 01 Jan 1970 00:00:00 GMT"
-            val variants = listOf(
-                "$name=; Path=/; Expires=$expired; Max-Age=0",
-                "$name=; Domain=.muse.ai; Path=/; Secure; Expires=$expired; Max-Age=0",
-            )
-            for (cookie in variants) {
-                suspendCancellableCoroutine<Unit> { cont ->
-                    cont.invokeOnCancellation { /* setCookie tak bisa dibatalkan; abaikan callback-nya */ }
-                    manager.setCookie("https://muse.ai", cookie) { _ ->
-                        if (cont.isActive) cont.resume(Unit)
-                    }
-                }
-            }
-        }
-        manager.flush()
-    }
-}
-
-class MuseEngineException(message: String) : RuntimeException(message)
+open class MuseEngineException(message: String) : RuntimeException(message)
 
 /**
  * Timeout streaming yang terjadi setelah sebagian jawaban diterima.
@@ -116,6 +68,18 @@ enum class StreamPhase {
  * CookieManager Android itu global per aplikasi, jadi ganti akun = hapus
  * cookie muse.ai, set cookie akun baru, reload halaman. Akun lain tetap
  * tersimpan terenkripsi di LocalAccountStore dan tidak hilang.
+ *
+ * P2-6: file ini dipecah supaya tiap bagian fokus dan bisa dibaca — API
+ * publik kelas ini TIDAK berubah (pemanggil: MuseChatRepository, ChatScreen):
+ * - [MuseWebCookies] — clearMuseAiCookies() (dipakai juga LoginWebViewScreen).
+ * - Selector DOM terpusat di [MuseWebEngine.Dom] (P2-1) — semua snippet
+ *   JS di komponen memakai interpolasi lewat MuseWebEngine.Dom, satu sumber
+ *   kebenaran, supaya perubahan UI muse.ai hanya diedit di satu tempat.
+ * - [MuseWebQuota] — baca panel kuota Settings ([readQuotaText]).
+ * - [MuseWebAttachments] — tempel lampiran ke composer ([attachFile]).
+ * - [MuseWebStreaming] — kirim prompt + polling + streaming ([streamChat],
+ *   [pollChat], [sendPrompt], [stopChat]).
+ * Komponen-komponen itu internal; yang terlihat dari luar tetap kelas ini.
  */
 @SuppressLint("SetJavaScriptEnabled")
 class MuseWebEngine(context: Context) {
@@ -186,17 +150,19 @@ class MuseWebEngine(context: Context) {
      * attachFile() menunggu di thread lain — getAndSet / compareAndSet membuat
      * ambil-dan-bersihkan atomik, jadi Uri tidak bisa diserahkan dua kali
      * atau tertukar dengan lampiran berikutnya.
+     * Internal: dipakai [MuseWebAttachments] dan WebChromeClient di atas.
      */
-    private val pendingAttachment = AtomicReference<Uri?>(null)
+    internal val pendingAttachment = AtomicReference<Uri?>(null)
 
     /**
      * Sekali pakai (P0-4): streamChat() berikutnya tidak me-reset ke
      * /thread/new. Diset oleh openExistingThread() saat membuka thread lama —
      * tanpa ini, resetThreadIfNeeded() akan membuang konteks thread lama
      * begitu bubble-nya sudah >= 24. Dikonsumsi (di-reset) di awal streamChat().
+     * Internal: dipakai [MuseWebStreaming].
      */
     @Volatile
-    private var suppressNextThreadReset = false
+    internal var suppressNextThreadReset = false
 
     companion object {
         /**
@@ -321,13 +287,21 @@ class MuseWebEngine(context: Context) {
         }
     }
 
-    /** true begitu onShowFileChooser terpanggil (tanda tombol lampiran bekerja). */
+    /** true begitu onShowFileChooser terpanggil (tanda tombol lampiran bekerja). Internal: dipakai [MuseWebAttachments]. */
     @Volatile
-    private var chooserFired = false
+    internal var chooserFired = false
 
     /** Fase streaming saat ini — diobservasi repository / ViewModel / UI. */
     private val _streamPhase = MutableStateFlow(StreamPhase.IDLE)
     val streamPhase: StateFlow<StreamPhase> = _streamPhase.asStateFlow()
+
+    /** Internal: [MuseWebStreaming] mengubah fase lewat sini. */
+    internal fun setStreamPhase(phase: StreamPhase) {
+        _streamPhase.value = phase
+    }
+
+    /** Internal: fase saat ini, dibaca [MuseWebStreaming]. */
+    internal val currentPhase: StreamPhase get() = _streamPhase.value
 
     private val cookieManager: CookieManager = CookieManager.getInstance().apply {
         setAcceptCookie(true)
@@ -337,6 +311,12 @@ class MuseWebEngine(context: Context) {
         // adalah first-party muse.ai, jadi login/chat tidak butuh ini.
         setAcceptThirdPartyCookies(webView, false)
     }
+
+    // Komponen fokus (P2-6) — logika ada di file masing-masing, kelas ini
+    // hanya meneruskan panggilan supaya API publik tidak berubah.
+    private val quota = MuseWebQuota(this)
+    private val attachments = MuseWebAttachments(this)
+    private val streaming = MuseWebStreaming(this)
 
     // ---------- Cookies (CookieManager mengembalikan cookie HttpOnly juga) ----------
 
@@ -427,8 +407,9 @@ class MuseWebEngine(context: Context) {
      * (itu yang dulu bisa memicu "Already resumed" / leak callback).
      * Panggilan ini tetap harus di Main thread (syarat WebView), tapi
      * pemanggil di luar eval() tidak lagi dipaksa ke Main (lihat streamChat).
+     * Internal: dipakai komponen fokus (kuota, lampiran, streaming).
      */
-    private suspend fun eval(rawJs: String): String? = withContext(Dispatchers.Main) {
+    internal suspend fun eval(rawJs: String): String? = withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation { /* evaluateJavascript tak bisa dibatalkan; abaikan callback-nya */ }
             webView.evaluateJavascript(rawJs) { value ->
@@ -450,9 +431,10 @@ class MuseWebEngine(context: Context) {
         }
     }
 
-    private suspend fun evalString(js: String): String? = decodeString(eval(js))
+    /** Internal: dipakai komponen fokus (kuota, lampiran, streaming). */
+    internal suspend fun evalString(js: String): String? = decodeString(eval(js))
 
-    // ---------- Ready / poll / send — porting langsung dari engine.py ----------
+    // ---------- Ready ----------
 
     private val readyJs = """(function(){
         if (document.readyState !== 'complete') return 'loading';
@@ -474,392 +456,29 @@ class MuseWebEngine(context: Context) {
         return false
     }
 
-    // ---------- Kuota (Settings panel) — port muse2api/engine.py quota() ----------
-    // Panel: tombol dock "more" (Settings) -> menu Settings -> dialog General -> Usage.
-    // Bedanya dengan engine.py: klik dilakukan lewat element.click() di JS,
-    // bukan CDP Input.dispatchMouseEvent — WebView tidak punya CDP mouse.
-    // Mengembalikan teks mentah dialog, atau null kalau panel tidak muncul.
+    // ---------- Delegasi ke komponen fokus (P2-6) ----------
 
-    private val quotaSettingsJs = """(function(){
-        function visible(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';}
-        var labels=[${Dom.SETTINGS_LABELS_JS}];
-        var b=[...document.querySelectorAll('${Dom.DOCK_MORE}')].find(visible)
-            ||[...document.querySelectorAll('${Dom.BUTTONS}')].find(function(e){
-                return visible(e)&&labels.includes((e.getAttribute('aria-label')||'').trim());});
-        if(!b)return 'not-found';
-        b.click();return 'clicked';
-    })()"""
+    /** Baca teks panel Usage untuk akun yang sedang aktif di WebView. Logika di [MuseWebQuota]. */
+    suspend fun readQuotaText(): String? = quota.readQuotaText()
 
-    private val quotaMenuJs = """(function(){
-        function visible(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';}
-        var labels=[${Dom.SETTINGS_LABELS_JS}];
-        function exact(e){return labels.includes((e.textContent||'').trim());}
-        var b=[...document.querySelectorAll('${Dom.MENU_ITEM}')].find(function(e){
-                return visible(e)&&(exact(e)||[...e.querySelectorAll('${Dom.MENU_ITEM_CHILD}')].some(exact));})
-            ||[...document.querySelectorAll('${Dom.MENU_BUTTONS}')]
-                .find(function(e){return visible(e)&&exact(e);});
-        if(!b)return 'not-found';
-        b.click();return 'clicked';
-    })()"""
+    /** Tempel satu lampiran ke composer web. Logika di [MuseWebAttachments]. */
+    suspend fun attachFile(uri: Uri): Boolean = attachments.attachFile(uri)
 
-    private val quotaDialogJs = """(function(){
-        var d=[...${Dom.DIALOG_QUERY_ALL}]
-            .find(function(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';});
-        return d?(d.innerText||''):'';
-    })()"""
+    /** Satu polling bubble jawaban. Logika di [MuseWebStreaming]. */
+    suspend fun pollChat(): PollResult = streaming.pollChat()
 
-    private val quotaCloseJs = """(function(){
-        var d=[...${Dom.DIALOG_QUERY_ALL}]
-            .find(function(e){return e.getClientRects().length>0;});
-        if(!d)return 'no-dialog';
-        var b=d.querySelector('${Dom.DIALOG_CLOSE_BUTTON}');
-        if(b){b.click();return 'closed';}
-        return 'no-button';
-    })()"""
+    /** Isi textarea + klik Send (React setter). Logika di [MuseWebStreaming]. */
+    suspend fun sendPrompt(prompt: String): Boolean = streaming.sendPrompt(prompt)
 
-    /** Baca teks panel Usage untuk akun yang sedang aktif di WebView. */
-    suspend fun readQuotaText(): String? {
-        if (!waitReady()) return null
-        val deadline = System.currentTimeMillis() + 8_000
-        var clicked = false
-        while (System.currentTimeMillis() < deadline) {
-            if (evalString(quotaSettingsJs) == "clicked") { clicked = true; break }
-            delay(200)
-        }
-        if (!clicked) return null
-        delay(600)
-        val deadline2 = System.currentTimeMillis() + 8_000
-        clicked = false
-        while (System.currentTimeMillis() < deadline2) {
-            if (evalString(quotaMenuJs) == "clicked") { clicked = true; break }
-            delay(200)
-        }
-        if (!clicked) return null
-        val deadline3 = System.currentTimeMillis() + 12_000
-        while (System.currentTimeMillis() < deadline3) {
-            val txt = evalString(quotaDialogJs).orEmpty()
-            if (txt.contains("Usage", ignoreCase = true) || txt.contains("用量") || txt.contains("使用量")) {
-                evalString(quotaCloseJs)
-                return txt
-            }
-            delay(300)
-        }
-        evalString(quotaCloseJs)
-        return null
-    }
+    /** Klik tombol Stop di composer web (P0-2). Logika di [MuseWebStreaming]. */
+    suspend fun stopChat(): Boolean = streaming.stopChat()
 
-    // P0-6: polling ini jalan tiap ~120ms selama streaming, jadi harus
-    // murah. Versi lama memindai SELURUH DOM (querySelectorAll('*')) dan
-    // memanggil getComputedStyle() untuk tiap elemen — itu memaksa style
-    // recalc di Main thread tiap polling dan membuat input/scroll jank.
-    // Versi ini tidak lagi memakai getComputedStyle() sama sekali:
-    // container scroll dicari hanya di kandidat yang sudah ditarget
-    // (scope chat itu sendiri + elemen yang class-nya mengandung
-    // "scroll"), dan kelayakan scroll dicek dari scrollHeight /
-    // clientHeight (properti murah, tanpa style recalc). Bubble jawaban
-    // tetap dibaca dari scope chat yang sama seperti sebelumnya.
-    private val pollJs = """(function(){
-        var scope=${Dom.CHAT_SCOPE_QUERY};
-        var candidates=[scope].concat([].slice.call(document.querySelectorAll('${Dom.SCROLL_CANDIDATE}')));
-        for(var i=0;i<candidates.length;i++){
-            var e=candidates[i];
-            if(e&&e.scrollHeight>e.clientHeight+100){e.scrollTop=e.scrollHeight;break;}
-        }
-        var bs=[].slice.call(scope.querySelectorAll('${Dom.BUBBLE}'))
-            .filter(function(b){return /${Dom.AGENT_BUBBLE_CLASS}/.test(b.className||'');});
-        var nonEmpty=bs.filter(function(b){return ((b.innerText||'').trim().length)>0;});
-        var txt=nonEmpty.length?(nonEmpty[nonEmpty.length-1].innerText||'').trim():'';
-        var stop=!!(${Dom.STOP_BUTTON_QUERY});
-        return JSON.stringify({cnt:nonEmpty.length,txt:txt,stop:stop});
-    })()"""
+    /** Perlu reset thread baru? Logika di [MuseWebStreaming]. */
+    suspend fun resetThreadIfNeeded(): Boolean = streaming.resetThreadIfNeeded()
 
-    data class PollResult(val count: Int, val text: String, val hasStop: Boolean)
-
-    suspend fun pollChat(): PollResult {
-        val raw = evalString(pollJs) ?: return PollResult(0, "", false)
-        return runCatching {
-            val o = JSONObject(raw)
-            PollResult(o.optInt("cnt"), o.optString("txt"), o.optBoolean("stop"))
-        }.getOrDefault(PollResult(0, "", false))
-    }
-
-    private val sendButtonJs = """(function(){
-        function visible(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';}
-        var ta=document.activeElement;
-        if(!ta||!ta.matches('${Dom.TEXTAREA}')||!visible(ta)){ta=Array.from(${Dom.TEXTAREA_ALL_QUERY}).find(visible);}
-        if(!ta)return null;
-        var label=/${Dom.SEND_LABEL_PATTERN}/i;
-        var testId=/${Dom.SEND_TESTID_PATTERN}/i;
-        function isSend(b){
-            if(!visible(b)||b.closest('${Dom.SEND_EXCLUSION}'))return false;
-            return label.test((b.getAttribute('aria-label')||'').trim())
-                ||testId.test((b.getAttribute('data-testid')||'').trim())
-                ||label.test((b.innerText||'').trim());
-        }
-        for(var r=ta.parentElement;r&&r!==document.body;r=r.parentElement){
-            var b=Array.from(r.querySelectorAll('${Dom.BUTTONS}')).find(isSend);
-            if(b)return b;
-            if(r.matches('${Dom.SEND_BOUNDARY}'))break;
-        }
-        return null;
-    })()"""
-
-    private suspend fun clickSend(): String {
-        val js = "(function(){var b=$sendButtonJs;" +
-            "if(!b)return 'no-button';" +
-            "if(b.disabled||b.matches(':disabled')||b.getAttribute('aria-disabled')==='true')return 'disabled';" +
-            "b.click();return 'clicked';})()"
-        return evalString(js) ?: "error"
-    }
-
-    /**
-     * Klik tombol Stop di composer web muse.ai (P0-2, tombol Stop).
-     * Selector terpusat di [Dom.STOP_BUTTON_QUERY] (sama dengan yang dipakai
-     * pollJs / resetThreadIfNeeded): data-testid hatch-composer-stop-button,
-     * lalu fallback aria-label Stop.
-     * Mengembalikan true kalau tombol ditemukan dan diklik; false kalau
-     * tombol tidak ada (mis. Muse sudah selesai menjawab sendiri).
-     * Tidak melempar — pemanggil (repository) memperlakukannya best effort.
-     */
-    suspend fun stopChat(): Boolean {
-        val js = """(function(){
-            var b=${Dom.STOP_BUTTON_QUERY};
-            if(!b)return 'not-found';
-            b.click();return 'clicked';
-        })()"""
-        return evalString(js) == "clicked"
-    }
-
-    suspend fun sendPrompt(prompt: String): Boolean {
-        withContext(Dispatchers.Main) {
-            eval("""(function(){var ta=${Dom.TEXTAREA_QUERY};
-                if(ta){ta.scrollIntoView({block:'center'});ta.focus();}})()""")
-        }
-        delay(100)
-        // React prototype setter + event input/change — persis engine.py _send().
-        val setterJs = "(function(t){var ta=${Dom.TEXTAREA_QUERY};" +
-            "if(!ta)return 0;ta.focus();" +
-            "var s=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;" +
-            "s.call(ta,t);" +
-            "ta.dispatchEvent(new Event('input',{bubbles:true}));" +
-            "ta.dispatchEvent(new Event('change',{bubbles:true}));" +
-            "return (ta.value||'').length;})(${JSONObject.quote(prompt)})"
-        val len = evalString(setterJs)?.toIntOrNull() ?: 0
-        if (len == 0) throw MuseEngineException("Tidak bisa mengisi kotak chat muse.ai — halaman mungkin belum siap / sesi habis.")
-        val deadline = System.currentTimeMillis() + 3000
-        while (System.currentTimeMillis() < deadline) {
-            if (clickSend() == "clicked") return true
-            delay(80)
-        }
-        // Fallback: Enter di textarea.
-        withContext(Dispatchers.Main) {
-            eval("""(function(){var ta=${Dom.TEXTAREA_QUERY};
-                if(!ta)return;ta.focus();
-                ta.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true}));
-                ta.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',code:'Enter',bubbles:true}));})()""")
-        }
-        delay(1000)
-        val stillThere = evalString("(${Dom.TEXTAREA_QUERY}||{value:''}).value")?.isNotEmpty() ?: true
-        return !stillThere
-    }
-
-    suspend fun resetThreadIfNeeded(): Boolean {
-        val js = """(function(){
-            var d=document.querySelector('${Dom.DIALOG_ROLE_ONLY}');
-            if(d){var b=d.querySelector('${Dom.DIALOG_CLOSE_BUTTON_ANY}');if(b)b.click();}
-            var scope=${Dom.CHAT_SCOPE_QUERY};
-            var bubbleCount=scope?scope.querySelectorAll('${Dom.BUBBLE}').length:0;
-            var hasAtts=document.querySelectorAll('${Dom.ATTACHMENT_TESTID_PREFIX}').length>0;
-            var hasStop=!!(${Dom.STOP_BUTTON_QUERY});
-            var bodyTxt=document.body?(document.body.innerText||''):'';
-            var hasStuck=bodyTxt.indexOf('Still sending')!==-1||bodyTxt.indexOf('Connecting...')!==-1;
-            if(hasStop||hasStuck||hasAtts)return true;
-            return bubbleCount>=24;
-        })()"""
-        return evalString(js) == "true"
-    }
-
-    /**
-     * Tempel satu lampiran ke composer web muse.ai (v0.4).
-     * Klik tombol lampiran (paperclip / "Attach") di composer; begitu halaman
-     * membuka file picker, onShowFileChooser menyerahkan Uri file user.
-     * Mengembalikan true kalau picker web terpanggil (= file diterima halaman).
-     * False kalau composer web tidak punya tombol lampiran / input file —
-     * pemanggil lalu mengirim teks saja dan lampiran tetap tampil lokal di
-     * bubble (lihat AttachmentView). Selector web bisa berubah sewaktu-waktu.
-     *
-     * Thread-safety & timeout (P1-2):
-     * - Pending disimpan di AtomicReference; kalau sudah ada lampiran lain
-     *   yang menunggu, panggilan ini ditolak (false) supaya tidak menimpa.
-     * - Kalau picker tidak terpanggil dalam 5 detik (50 x 100ms), pending
-     *   dibersihkan di finally — lampiran basi tidak akan diserahkan ke
-     *   picker berikutnya.
-     * - Kalau coroutine dibatalkan saat menunggu (mis. user tekan Stop),
-     *   finally yang sama membersihkan pending, dan CancellationException
-     *   diteruskan apa adanya (tidak ditelan jadi false).
-     */
-    suspend fun attachFile(uri: Uri): Boolean {
-        if (!pendingAttachment.compareAndSet(null, uri)) return false
-        chooserFired = false
-        try {
-            val js = """(function(){
-            var btns=document.querySelectorAll('${Dom.BUTTONS}');
-            for(var i=0;i<btns.length;i++){
-                var b=btns[i];
-                var label=((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')+' '+(b.innerText||'')).toLowerCase();
-                if(label.indexOf('attach')>=0||label.indexOf('upload')>=0||label.indexOf('lampirkan')>=0||label.indexOf('file')>=0){b.click();return 'clicked';}
-            }
-            var inp=document.querySelector('${Dom.FILE_INPUT}');
-            if(inp){inp.click();return 'input';}
-            return 'none';
-        })()"""
-            evalString(js)
-            repeat(50) {
-                if (chooserFired) return true
-                delay(100)
-            }
-            return false
-        } finally {
-            // Hanya bersihkan kalau masih Uri kita sendiri: kalau chooser
-            // sudah mengambilnya (getAndSet(null)), compareAndSet gagal
-            // dan tidak mengubah apa-apa — lampiran berikutnya aman.
-            pendingAttachment.compareAndSet(uri, null)
-        }
-    }
-
-    /**
-     * Chat streaming: kirim prompt, lalu polling bubble terakhir tiap
-     * 120ms (P0-6: dulu 60ms — separuh beban polling, masih cukup halus
-     * untuk streaming kata demi kata).
-     *
-     * Kontrak aliran (diubah P0-3): tiap emit adalah TEKS LENGKAP jawaban
-     * sejauh ini (snapshot), BUKAN delta. Konsumen harus MENGGANTI teks
-     * streaming dengan nilai emit terbaru, bukan menempelkannya — Muse bisa
-     * merevisi bagian awal jawabannya, dan delta berbasis prefix
-     * (`cur.substring(sent.length)`) akan menduplikasi teks di UI saat
-     * revisi itu terjadi. Bubble lama sebelum kirim diabaikan lewat
-     * baseCount/baseText dari [pollChat] sebelum [sendPrompt].
-     *
-     * Selesai kalau teks tidak berubah selama >= 15 polling berturut-turut
-     * (~1,8 dtk pada polling 120ms) DAN >= 1 dtk sejak token terakhir,
-     * dengan tombol Stop sudah hilang. Kalau tombol Stop masih tampil
-     * padahal teks diam 80 polling (~9,6 dtk), dianggap macet dan selesai
-     * juga — jangan gantung.
-     *
-     * Dua timeout terpisah, masing-masing dengan deadline sendiri:
-     * - jawaban pertama: 40 dtk sejak kirim -> "Timeout menunggu jawaban
-     *   pertama Muse (40 dtk)."
-     * - total: [timeoutSec] (default 300 dtk) sejak kirim -> "Timeout total
-     *   300 detik." (pesan memakai nilai [timeoutSec] yang dipakai).
-     * Timeout total yang terjadi setelah sebagian jawaban diterima melempar
-     * [MuseStreamTimeoutException] yang membawa teks parsial itu, supaya
-     * pemanggil tetap bisa menyimpannya ke Room.
-     *
-     * Fase ([streamPhase]) berjalan IDLE -> WAITING_FIRST -> STREAMING ->
-     * DONE / TIMEOUT, dan tiap transisi dicatat ke log (tag "MuseWebEngine").
-     *
-     * P0-6: flow ini jalan di Dispatchers.Default, BUKAN Main — dulu
-     * .flowOn(Dispatchers.Main) memaksa seluruh loop polling + delay ke
-     * Main thread. evaluateJavascript tetap dipanggil di Main di dalam
-     * eval() (syarat WebView), tapi loop, delay, dan olah teks kini di
-     * luar Main, jadi input dan scroll tetap responsif saat streaming.
-     *
-     * Pembatalan (P0-2, tombol Stop): loop memeriksa ensureActive() di
-     * tiap iterasi dan sesudah pollChat(). CancellationException
-     * diteruskan apa adanya ke collector — tidak diubah menjadi
-     * MuseEngineException / MuseStreamTimeoutException — supaya pemanggil
-     * bisa menyimpan snapshot parsial terakhir tanpa error palsu.
-     * finally di bawah mengembalikan fase ke IDLE saat dibatalkan.
-     */
-    fun streamChat(prompt: String, timeoutSec: Int = 300): Flow<String> = flow {
-        if (!waitReady()) throw MuseEngineException("Halaman muse.ai tidak siap (textarea tidak muncul) — cek login / jaringan.")
-        // P0-4: kalau baru saja membuka thread lama, JANGAN reset ke /thread/new.
-        // Flag dikonsumsi di sini — sekali pakai, stream berikutnya normal lagi.
-        val suppressReset = suppressNextThreadReset
-        suppressNextThreadReset = false
-        if (!suppressReset && resetThreadIfNeeded()) {
-            // P0-6: flow ini jalan di Default, tapi loadUrl wajib Main.
-            withContext(Dispatchers.Main) { loadThreadNew() }
-            if (!waitReady(12_000)) throw MuseEngineException("Gagal membuka thread baru.")
-        }
-        val (baseCount, baseText, _) = pollChat()
-        if (!sendPrompt(prompt)) throw MuseEngineException("Pesan tidak terkirim (tombol Send tidak merespons).")
-        val sentAt = System.currentTimeMillis()
-        val firstAnswerDeadline = sentAt + FIRST_ANSWER_TIMEOUT_MS
-        val totalDeadline = sentAt + timeoutSec * 1000L
-        Log.d(TAG, "streamChat: menunggu jawaban pertama (timeout pertama 40 dtk, total ${timeoutSec} dtk)")
-        _streamPhase.value = StreamPhase.WAITING_FIRST
-        // P1-8: state snapshot (emit / stabil / selesai) tinggal di
-        // StreamSnapshotTracker murni — logika yang sama, teruji unit test.
-        val tracker = StreamSnapshotTracker(baseCount, baseText)
-        try {
-            while (System.currentTimeMillis() < totalDeadline) {
-                // P0-2: hormati pembatalan (tombol Stop) — delay() sudah
-                // melempar CancellationException, tapi cek eksplisit di
-                // sini supaya pembatalan yang tiba saat pollChat() langsung
-                // dihormati dan tidak pernah ditelan menjadi error generik.
-                currentCoroutineContext().ensureActive()
-                if (!tracker.gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
-                    _streamPhase.value = StreamPhase.TIMEOUT
-                    Log.w(TAG, "streamChat: timeout jawaban pertama 40 dtk")
-                    throw MuseStreamTimeoutException(
-                        "Timeout menunggu jawaban pertama Muse (40 dtk).", tracker.lastEmitted.orEmpty())
-                }
-                delay(120)
-                val (cnt, cur, hasStop) = pollChat()
-                currentCoroutineContext().ensureActive()
-                val nowMs = System.currentTimeMillis()
-                when (val decision = tracker.step(cnt, cur, hasStop, nowMs)) {
-                    is SnapshotDecision.Ignore -> {
-                        // Bubble lama / belum ada jawaban baru — abaikan.
-                        if (nowMs - sentAt > 14_000) {
-                            val tail = evalString("document.body.innerText.slice(-500)") ?: ""
-                            if ("Still sending" in tail || "Connecting..." in tail) {
-                                _streamPhase.value = StreamPhase.TIMEOUT
-                                Log.w(TAG, "streamChat: Cloud VM muse.ai timeout (Still sending)")
-                                throw MuseEngineException("Cloud VM muse.ai timeout (Still sending).")
-                            }
-                        }
-                        continue
-                    }
-                    is SnapshotDecision.Emit -> {
-                        // Teks berubah (termasuk kalau Muse merevisi jawaban):
-                        // emit snapshot lengkap — konsumen mengganti, bukan menempel.
-                        if (_streamPhase.value == StreamPhase.WAITING_FIRST) {
-                            _streamPhase.value = StreamPhase.STREAMING
-                            Log.d(TAG, "streamChat: streaming dimulai")
-                        }
-                        emit(decision.text)
-                    }
-                    is SnapshotDecision.Finish -> {
-                        _streamPhase.value = StreamPhase.DONE
-                        Log.d(TAG, "streamChat: selesai (stabil ${tracker.stable} polling, ${nowMs - tracker.lastChangeAt}ms tanpa token baru, stop=$hasStop)")
-                        return@flow
-                    }
-                    is SnapshotDecision.Continue -> {
-                        // Teks sama, tapi belum stabil cukup lama — polling lagi.
-                    }
-                }
-            }
-            // Keluar loop = deadline total tercapai tanpa selesai normal.
-            _streamPhase.value = StreamPhase.TIMEOUT
-            if (!tracker.gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
-                Log.w(TAG, "streamChat: timeout jawaban pertama 40 dtk")
-                throw MuseStreamTimeoutException(
-                    "Timeout menunggu jawaban pertama Muse (40 dtk).", "")
-            }
-            Log.w(TAG, "streamChat: timeout total ${timeoutSec} dtk (parsial ${tracker.lastEmitted?.length ?: 0} karakter)")
-            throw MuseStreamTimeoutException(
-                "Timeout total $timeoutSec detik.", tracker.lastEmitted.orEmpty())
-        } finally {
-            // Dibatalkan (mis. tombol Stop P0-2): jangan biarkan fase
-            // menggantung di WAITING_FIRST / STREAMING.
-            if (!currentCoroutineContext().isActive) {
-                _streamPhase.value = StreamPhase.IDLE
-                Log.d(TAG, "streamChat: dibatalkan, fase kembali IDLE")
-            }
-        }
-    }.flowOn(Dispatchers.Default)
+    /** Chat streaming (snapshot, timeout 40/300 dtk). Logika di [MuseWebStreaming]. */
+    fun streamChat(prompt: String, timeoutSec: Int = 300): Flow<String> =
+        streaming.streamChat(prompt, timeoutSec)
 
     fun destroy() {
         runCatching {

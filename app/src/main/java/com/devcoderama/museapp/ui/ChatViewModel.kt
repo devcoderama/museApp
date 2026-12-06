@@ -2,7 +2,6 @@ package com.devcoderama.museapp.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.devcoderama.museapp.data.local.AppDatabase
 import com.devcoderama.museapp.data.local.ChatMessageEntity
 import com.devcoderama.museapp.data.local.ChatThreadEntity
 import com.devcoderama.museapp.data.local.GroupEntity
@@ -29,16 +28,23 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+/**
+ * ViewModel chat 1:1 + grup.
+ *
+ * P2-6: tidak lagi memegang DAO / AppDatabase — semua akses data lokal
+ * (thread, pesan, grup) lewat [MuseChatRepository]. Entity (ChatThreadEntity
+ * dkk.) tetap dipakai sebagai tipe data, tapi tidak ada lagi import DAO
+ * atau panggilan database langsung dari sini.
+ */
 class ChatViewModel(
     private val repo: MuseChatRepository,
     private val store: LocalAccountStore,
-    private val db: AppDatabase,
 ) : ViewModel() {
 
-    val threads = db.chatDao().threads()
+    val threads = repo.threads()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val groups = db.chatDao().groups()
+    val groups = repo.groups()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
@@ -54,14 +60,14 @@ class ChatViewModel(
     val lastMessageByAccount: StateFlow<Map<String, ChatMessageEntity>> =
         threads.mapLatest { list ->
             list.mapNotNull { it.accountId }.distinct().mapNotNull { id ->
-                db.chatDao().lastMessageForAccount(id)?.let { id to it }
+                repo.lastMessageForAccount(id)?.let { id to it }
             }.toMap()
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     val lastGroupMessageByGroup: StateFlow<Map<String, GroupMessageEntity>> =
         groups.mapLatest { list ->
             list.mapNotNull { group ->
-                db.chatDao().lastGroupMessage(group.id)?.let { group.id to it }
+                repo.lastGroupMessage(group.id)?.let { group.id to it }
             }.toMap()
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
@@ -86,7 +92,7 @@ class ChatViewModel(
     private fun openWebThreadFor(threadId: String) {
         viewModelScope.launch {
             runCatching {
-                val thread = db.chatDao().threadById(threadId) ?: return@launch
+                val thread = repo.threadById(threadId) ?: return@launch
                 repo.openThread(thread.webThreadId)
             }.onFailure { _error.value = it.message }
         }
@@ -97,7 +103,7 @@ class ChatViewModel(
         _currentThreadId.value = null
     }
 
-    fun groupMessages(groupId: String) = db.chatDao().groupMessages(groupId)
+    fun groupMessages(groupId: String) = repo.groupMessages(groupId)
 
     /**
      * Pagination (P1-5): akses halaman pesan tanpa load seluruh thread.
@@ -113,22 +119,22 @@ class ChatViewModel(
     }
 
     suspend fun messagesPaged(threadId: String, limit: Int = MESSAGE_PAGE_SIZE, offset: Int = 0): List<ChatMessageEntity> =
-        db.chatDao().messagesPaged(threadId, limit, offset)
+        repo.messagesPaged(threadId, limit, offset)
 
     /** N pesan terbaru thread, sudah dalam urutan tampil (ASC). */
     suspend fun latestMessages(threadId: String, limit: Int = MESSAGE_PAGE_SIZE): List<ChatMessageEntity> =
-        db.chatDao().latestMessages(threadId, limit).reversed()
+        repo.latestMessages(threadId, limit).reversed()
 
-    suspend fun messageCount(threadId: String): Int = db.chatDao().messageCount(threadId)
+    suspend fun messageCount(threadId: String): Int = repo.messageCount(threadId)
 
     suspend fun groupMessagesPaged(groupId: String, limit: Int = MESSAGE_PAGE_SIZE, offset: Int = 0): List<GroupMessageEntity> =
-        db.chatDao().groupMessagesPaged(groupId, limit, offset)
+        repo.groupMessagesPaged(groupId, limit, offset)
 
     /** N pesan terbaru grup, sudah dalam urutan tampil (ASC). */
     suspend fun latestGroupMessages(groupId: String, limit: Int = MESSAGE_PAGE_SIZE): List<GroupMessageEntity> =
-        db.chatDao().latestGroupMessages(groupId, limit).reversed()
+        repo.latestGroupMessages(groupId, limit).reversed()
 
-    suspend fun groupMessageCount(groupId: String): Int = db.chatDao().groupMessageCount(groupId)
+    suspend fun groupMessageCount(groupId: String): Int = repo.groupMessageCount(groupId)
 
     /**
      * P2-3: validasi pembuatan grup di ViewModel (bukan cuma di UI — tombol
@@ -153,7 +159,7 @@ class ChatViewModel(
                 title = title.ifBlank { validIds.mapNotNull { id -> store.accounts.value.firstOrNull { it.id == id }?.label }.joinToString(", ") },
                 memberIdsJson = Json.encodeToString(validIds),
             )
-            db.chatDao().insertGroup(group)
+            repo.insertGroup(group)
             _currentGroupId.value = group.id
         }
         return true
@@ -173,7 +179,7 @@ class ChatViewModel(
         if (accountId in group.memberIds) return
         viewModelScope.launch {
             val ids = (group.memberIds + accountId).distinct()
-            db.chatDao().updateGroup(group.copy(memberIdsJson = Json.encodeToString(ids)))
+            repo.updateGroup(group.copy(memberIdsJson = Json.encodeToString(ids)))
         }
     }
 
@@ -191,13 +197,13 @@ class ChatViewModel(
             return
         }
         viewModelScope.launch {
-            db.chatDao().updateGroup(group.copy(memberIdsJson = Json.encodeToString(ids)))
+            repo.updateGroup(group.copy(memberIdsJson = Json.encodeToString(ids)))
         }
     }
 
     fun deleteGroup(id: String) {
         viewModelScope.launch {
-            db.chatDao().deleteGroup(id)
+            repo.deleteGroup(id)
             if (_currentGroupId.value == id) _currentGroupId.value = null
         }
     }
@@ -215,8 +221,8 @@ class ChatViewModel(
             _isGenerating.value = true
             _error.value = null
             try {
-                val group = db.chatDao().groupById(groupId) ?: return@launch
-                db.chatDao().insertGroupMessage(
+                val group = repo.groupById(groupId) ?: return@launch
+                repo.insertGroupMessage(
                     GroupMessageEntity(
                         groupId = groupId, senderId = "user", senderLabel = "Kamu", role = "user", content = text,
                         attachmentUri = attachment?.uri?.toString(),
@@ -226,11 +232,11 @@ class ChatViewModel(
                 )
                 repo.sendToGroup(group, text, attachment) { member, answer ->
                     _groupReplying.value = member.label
-                    db.chatDao().insertGroupMessage(
+                    repo.insertGroupMessage(
                         GroupMessageEntity(groupId = groupId, senderId = member.id, senderLabel = member.label, role = "assistant", content = answer),
                     )
                 }
-                db.chatDao().touchGroup(groupId)
+                repo.touchGroup(groupId)
             } catch (e: CancellationException) {
                 // Stop ditekan: snapshot parsial anggota yang sedang
                 // menjawab sudah disimpan oleh repo.sendToGroup. Jangan
@@ -314,7 +320,7 @@ class ChatViewModel(
     fun messages(threadId: String?): Flow<List<ChatMessageEntity>> =
         // threadId null (belum ada thread dipilih) -> flow kosong yang stabil,
         // supaya pemanggil bisa collectAsState tanpa if/else (P0-5).
-        threadId?.let { db.chatDao().messages(it) } ?: flowOf(emptyList())
+        threadId?.let { repo.messages(it) } ?: flowOf(emptyList())
 
     fun clearError() { _error.value = null }
 
@@ -335,7 +341,7 @@ class ChatViewModel(
             val sb = StringBuilder()
             var savedThreadId: String? = null
             try {
-                val existingThread = _currentThreadId.value?.let { db.chatDao().threadById(it) }
+                val existingThread = _currentThreadId.value?.let { repo.threadById(it) }
                 // Thread milik akun lain: pilih akun itu dulu, supaya switch
                 // akun di repo terjadi sebelum thread web dibuka (bukan sesudah).
                 existingThread?.accountId?.let { ownerId ->
@@ -353,7 +359,7 @@ class ChatViewModel(
                         title = text.ifBlank { attachment?.name ?: "Lampiran" }.take(40),
                         accountId = store.selectedAccount?.id,
                     )
-                    db.chatDao().insertThreadWithMessage(
+                    repo.insertThreadWithMessage(
                         thread,
                         ChatMessageEntity(
                             threadId = thread.id, role = "user", content = text,
@@ -368,7 +374,7 @@ class ChatViewModel(
                 } else {
                     threadId = existingThread.id
                     webThreadId = existingThread.webThreadId
-                    db.chatDao().insertMessage(
+                    repo.insertMessage(
                         ChatMessageEntity(
                             threadId = threadId, role = "user", content = text,
                             attachmentUri = attachment?.uri?.toString(),
@@ -392,7 +398,7 @@ class ChatViewModel(
                 }
                 val answer = sb.toString()
                 if (answer.isNotBlank()) {
-                    db.chatDao().insertMessage(
+                    repo.insertMessage(
                         ChatMessageEntity(threadId = threadId, role = "assistant", content = answer),
                     )
                 }
@@ -402,10 +408,10 @@ class ChatViewModel(
                 if (webThreadId == null) {
                     val captured = runCatching { repo.currentWebThreadId() }.getOrNull()
                     if (!captured.isNullOrBlank()) {
-                        db.chatDao().setWebThreadId(threadId, captured)
+                        repo.setWebThreadId(threadId, captured)
                     }
                 }
-                db.chatDao().touchThread(threadId)
+                repo.touchThread(threadId)
             } catch (e: CancellationException) {
                 // Stop ditekan: sb berisi snapshot lengkap terakhir (P0-3),
                 // bukan delta — simpan sebagai pesan assistant (jangan
@@ -419,10 +425,10 @@ class ChatViewModel(
                 if (partial.isNotBlank() && tid != null) {
                     withContext(NonCancellable) {
                         runCatching {
-                            db.chatDao().insertMessage(
+                            repo.insertMessage(
                                 ChatMessageEntity(threadId = tid, role = "assistant", content = partial),
                             )
-                            db.chatDao().touchThread(tid)
+                            repo.touchThread(tid)
                         }
                     }
                 }
@@ -433,10 +439,10 @@ class ChatViewModel(
                 val partial = (e as? MuseStreamTimeoutException)?.partialText.orEmpty()
                 val tid = _currentThreadId.value
                 if (partial.isNotBlank() && tid != null) {
-                    db.chatDao().insertMessage(
+                    repo.insertMessage(
                         ChatMessageEntity(threadId = tid, role = "assistant", content = partial),
                     )
-                    db.chatDao().touchThread(tid)
+                    repo.touchThread(tid)
                 }
                 _error.value = e.message ?: "Chat gagal"
             } finally {
@@ -449,7 +455,7 @@ class ChatViewModel(
 
     fun deleteThread(id: String) {
         viewModelScope.launch {
-            db.chatDao().deleteThread(id)
+            repo.deleteThread(id)
             if (_currentThreadId.value == id) _currentThreadId.value = null
         }
     }

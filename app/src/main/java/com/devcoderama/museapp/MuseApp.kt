@@ -37,8 +37,10 @@ class MuseApp : Application() {
     override fun onCreate() {
         super.onCreate()
         accountStore = LocalAccountStore(applicationContext)
-        chatRepository = MuseChatRepository(accountStore)
         db = AppDatabase.get(applicationContext)
+        // P2-6: repository memegang AppDatabase — satu-satunya jalur
+        // ViewModel ke Room (ViewModel tidak lagi memegang DAO).
+        chatRepository = MuseChatRepository(accountStore, db)
         // P1-2: hapus file lampiran di cache yang sudah > 7 hari atau bikin
         // total cache > 500 MB — best effort, tidak pernah melempar.
         cleanupAttachmentCache(applicationContext)

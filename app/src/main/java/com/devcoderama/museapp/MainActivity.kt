@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalStrings provides stringsFor(language)) {
                 MuseAppTheme {
                     val chatVm: ChatViewModel = viewModel(
-                        factory = factory { ChatViewModel(app.chatRepository, app.accountStore, app.db) },
+                        factory = factory { ChatViewModel(app.chatRepository, app.accountStore) },
                     )
                     val accountsVm: AccountsViewModel = viewModel(
                         factory = factory { AccountsViewModel(app.accountStore, app.chatRepository) },

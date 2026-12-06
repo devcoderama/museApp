@@ -35,8 +35,10 @@ kerja** (selector DOM + alur sesi), bukan sebagai dependensi runtime.
 `MuseWebEngine.kt` memindahkan langkah 2–4 ke WebView Android, dengan
 selector dan logika yang sama. Kalau muse.ai mengubah UI-nya, yang perlu
 diubah hanya konstanta selector di `MuseWebEngine.Dom` (P2-1) — semua
-snippet JS di file itu memakai interpolasi `${Dom.X}`, tidak ada string
-selector yang ditulis langsung di JS.
+snippet JS memakai interpolasi `${MuseWebEngine.Dom.X}`, tidak ada string
+selector yang ditulis langsung di JS. Sejak P2-6 engine dipecah jadi
+beberapa file fokus di `data/muse/` (fasad `MuseWebEngine.kt` + Cookies,
+Quota, Attachments, Streaming); API publiknya tetap di fasad.
 
 ## Multi-akun lokal
 
@@ -95,7 +97,9 @@ selector yang ditulis langsung di JS.
   `messagesPaged(threadId, limit, offset)` / `latestMessages()` dan
   padanannya untuk grup (`ChatViewModel.MESSAGE_PAGE_SIZE = 100`), supaya
   thread 500+ pesan tidak di-load sekaligus. `messages()` Flow penuh
-  masih ada untuk kompatibilitas.
+  masih ada untuk kompatibilitas. ChatViewModel tidak memegang DAO /
+  AppDatabase (P2-6) — semua baca-tulis Room lewat MuseChatRepository,
+  satu-satunya jalur ViewModel ke database.
 - Daftar chat (P2-2): baris akun menampilkan isi pesan terakhir yang
   sebenarnya — `ChatDao.lastMessageForAccount()` (join messages+threads
   per akun, LIMIT 1) dan `lastGroupMessage()` untuk grup, diekspos
@@ -134,10 +138,14 @@ app/src/main/java/com/devcoderama/museapp/
     local/LocalDb.kt         Room: thread + pesan chat lokal
     local/LocalAccountStore.kt  akun + cookie terenkripsi + parseCookieText
     muse/MuseSessionApi.kt   GET /api/session + POST /api/hatch/vm/wake
-    muse/MuseWebEngine.kt    WebView tersembunyi: kirim + polling chat
-    muse/MuseChatRepository.kt  orkestrasi akun + sesi + engine
+    muse/MuseWebEngine.kt    WebView tersembunyi + API publik engine (fasad, P2-6)
+    muse/MuseWebCookies.kt   hapus cookie muse.ai saja (clearMuseAiCookies)
+    muse/MuseWebQuota.kt     baca panel kuota Settings
+    muse/MuseWebAttachments.kt tempel lampiran ke composer web
+    muse/MuseWebStreaming.kt kirim prompt + polling + streaming snapshot
+    muse/MuseChatRepository.kt  orkestrasi akun + sesi + engine + akses Room
   ui/
-    ChatViewModel.kt         kirim chat, streaming, simpan ke Room
+    ChatViewModel.kt         kirim chat, streaming (Room hanya lewat repository, P2-6)
     AccountsViewModel.kt     CRUD akun lokal + tes sesi
     screens/ChatScreen.kt    daftar thread, bubble chat, input + host WebView 1dp
     screens/AccountsScreen.kt daftar akun + login WebView + tempel cookie
