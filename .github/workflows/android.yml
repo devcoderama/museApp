@@ -1,17 +1,27 @@
 name: Android CI
 
-# Alur otomatis: setiap push ke main -> build APK debug -> APK diunggah
-# ke GitHub Releases dengan versi yang naik sendiri.
+# Alur otomatis: setiap push ke main -> build APK release (ditandatangani
+# kunci tetap) -> APK diunggah ke GitHub Releases dengan versi yang naik sendiri.
 #
 # Versi otomatis: versionCode = jumlah commit di main, versionName =
 # 0.3.<jumlah commit>. Jadi tiap update kode menghasilkan versi baru
-# (mis. 0.3.41 -> 0.3.42) dan Release baru berisi APK debug yang sudah jadi.
+# (mis. 0.3.41 -> 0.3.42) dan Release baru berisi APK yang sudah jadi.
 # Checkout memakai fetch-depth: 0 supaya jumlah commit terhitung penuh
 # (checkout dangkal bawaan hanya berisi 1 commit dan jumlahnya jadi 1).
 #
-# Catatan: repo ini belum menyertakan gradle-wrapper.jar, jadi CI memakai
-# Gradle yang diinstal runner (bukan ./gradlew). Kalau nanti wrapper
-# ditambahkan dari Android Studio, ganti langkah build ke ./gradlew.
+# Tanda tangan tetap: APK release ditandatangani keystore PKCS12 yang
+# disimpan sebagai GitHub Secret KEYSTORE_BASE64 (alias "museapp",
+# password di KEYSTORE_PASSWORD / KEY_PASSWORD). Karena tanda tangannya
+# sama di semua build, update APK bisa diinstal menimpa versi lama tanpa
+# hapus dulu. JANGAN hapus/rotasi keystore itu: kalau hilang, tanda
+# tangan berubah dan semua user harus hapus-instal ulang sekali.
+# Keystore + password cadangan ada di luar repo (museapp-signing/).
+#
+# Catatan: repo ini menyertakan Gradle Wrapper (gradlew,
+# gradle/wrapper/gradle-wrapper.jar, gradle-wrapper.properties, Gradle
+# 8.7), jadi CI memakai ./gradlew — Gradle tidak perlu diinstal manual
+# di runner. Jangan pin gradle-version di setup-gradle: versi ditentukan
+# wrapper (gradle-wrapper.properties).
 #
 # Jangan pakai android-actions/setup-android@v3: action itu menjalankan
 # `sdkmanager tools`, dan paket SDK lawas `tools` sudah tidak ada lagi di
@@ -51,21 +61,37 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: "8.7"
-      - name: Build debug APK
-        run: gradle assembleDebug -PversionCode=$VERSION_CODE -PversionName=$VERSION_NAME --stacktrace
+      # Lint dan unit test wajib lolos sebelum build release; kalau ada
+      # yang gagal, build berhenti di sini dan tidak ada APK yang dirilis.
+      - name: Lint
+        run: ./gradlew lint --stacktrace
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+      # Decode keystore tanda tangan tetap dari GitHub Secret. Gagal cepat
+      # dengan pesan jelas bila secret belum diset, supaya build tidak
+      # gagal misterius di langkah signing.
+      - name: Decode release keystore
+        run: |
+          if [ -z "${{ secrets.KEYSTORE_BASE64 }}" ]; then echo "KEYSTORE_BASE64 secret belum diset"; exit 1; fi
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+          echo "KEYSTORE_PATH=$PWD/release.keystore" >> $GITHUB_ENV
+      - name: Build release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease -PversionCode=$VERSION_CODE -PversionName=$VERSION_NAME --stacktrace
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: museApp-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-      # Setiap build main yang sukses: simpan APK debug yang sudah jadi
+          name: museApp-release
+          path: app/build/outputs/apk/release/app-release.apk
+      # Setiap build main yang sukses: simpan APK release yang sudah jadi
       # di GitHub Releases, satu Release per versi otomatis. Tidak jalan
       # untuk pull request — hanya push ke main.
       - name: Rename APK with version
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: cp app/build/outputs/apk/debug/app-debug.apk "museApp-$VERSION_NAME.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "museApp-$VERSION_NAME.apk"
       - name: Create GitHub Release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
@@ -78,5 +104,9 @@ jobs:
             di daftar obrolan.
 
             Dibuat otomatis dari commit ${{ github.sha }} di branch main.
+            APK ini ditandatangani kunci release tetap: update bisa diinstal
+            menimpa versi lama tanpa hapus dulu. (Sekali saja: yang masih
+            memakai APK debug lama harus hapus-instal ulang sekali untuk
+            pindah ke tanda tangan ini, lalu login ulang.)
             Unduh APK-nya, instal di HP, lalu login muse.ai di dalam aplikasi.
           files: museApp-${{ env.VERSION_NAME }}.apk
