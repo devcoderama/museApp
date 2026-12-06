@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.UUID
 
 /**
@@ -187,7 +189,7 @@ class LocalAccountStore(context: Context) {
             "Cookie wajib berisi hatch_sess — login dulu di muse.ai."
         }
         val acc = LocalMuseAccount(
-            label = label.ifBlank { "muse-${System.currentTimeMillis() % 10000}" },
+            label = label.ifBlank { uniqueAutoLabel() },
             cookies = cookies,
             expires = expires.filterValues { it > 0 },
         )
@@ -201,6 +203,14 @@ class LocalAccountStore(context: Context) {
 
     fun addFromCookieText(label: String, cookieText: String): LocalMuseAccount =
         addFromCookies(label, parseCookieText(cookieText))
+
+    /** Label otomatis "Akun N" yang belum dipakai akun mana pun. */
+    private fun uniqueAutoLabel(): String {
+        val used = _accounts.value.map { it.label }.toSet()
+        var n = used.size + 1
+        while ("Akun $n" in used) n++
+        return "Akun $n"
+    }
 
     fun updateCookies(id: String, cookies: Map<String, String>, expires: Map<String, Long>) {
         persist(_accounts.value.map {
@@ -279,21 +289,98 @@ fun migrateLegacyAccountIds(accounts: List<LocalMuseAccount>): List<LocalMuseAcc
     }
 }
 
-/** Parser "a=1; b=2" / JSON — semantik sama seperti parse_cookie_text() di muse2api/app.py. */
+/** Nama atribut cookie (bukan cookie) yang diabaikan saat parsing teks tempel. */
+private val COOKIE_ATTRIBUTE_NAMES = setOf("expires", "max-age", "domain", "path", "samesite")
+
+/**
+ * Parser "a=1; b=2" / JSON — semantik sama seperti parse_cookie_text() di muse2api/app.py.
+ * Format: teks `hatch_sess=...; hatch_vml=...` (satu baris) atau satu cookie per baris;
+ * JSON `{"hatch_sess": "..."}` (boleh multi-baris / pretty-printed); baris kosong dan
+ * komentar `# ...` diabaikan. Value dikutip ("..." / '...') dipertahankan utuh: `;` dan
+ * `=` di dalam tanda kutip tidak memecah cookie. Atribut cookie (Path, Domain, Expires,
+ * Max-Age, SameSite) bukan cookie dan diabaikan. Teks berawalan `{` tapi bukan JSON valid
+ * menghasilkan map kosong, supaya pemanggil bisa melaporkan hatch_sess hilang.
+ */
 fun parseCookieText(text: String): Map<String, String> {
-    val t = text.trim()
-    if (t.startsWith("{")) {
-        runCatching {
-            val map = Json.decodeFromString<Map<String, String>>(t)
-            if (map.isNotEmpty()) return map
-        }
-    }
+    val cleaned = text.lines()
+        .filter { val t = it.trim(); t.isNotEmpty() && !t.startsWith("#") }
+        .joinToString("\n")
+        .trim()
+    if (cleaned.isEmpty()) return emptyMap()
+    if (cleaned.startsWith("{")) return parseCookieJson(cleaned)
     val out = linkedMapOf<String, String>()
-    t.split(';', '\n').forEach { part ->
-        val p = part.trim()
-        if ("=" !in p) return@forEach
-        val (k, v) = p.split("=", limit = 2)
-        if (k.isNotBlank()) out[k.trim()] = v.trim()
+    splitCookieSegments(cleaned).forEach { segment ->
+        val p = segment.trim()
+        if (p.isEmpty() || "=" !in p) return@forEach
+        val eq = p.indexOf('=')
+        val key = p.substring(0, eq).trim()
+        if (key.isEmpty()) return@forEach
+        if (key.lowercase() in COOKIE_ATTRIBUTE_NAMES) return@forEach
+        out[key] = unquoteCookieValue(p.substring(eq + 1).trim())
+    }
+    return out
+}
+
+/** Pecah teks cookie pada ';' / baris baru, tapi bukan yang di dalam tanda kutip. */
+internal fun splitCookieSegments(text: String): List<String> {
+    val parts = mutableListOf<String>()
+    val cur = StringBuilder()
+    var quote: Char? = null
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        if (quote != null) {
+            cur.append(c)
+            if (c == '\\' && i + 1 < text.length) { cur.append(text[i + 1]); i += 2; continue }
+            if (c == quote) quote = null
+            i++
+            continue
+        }
+        when (c) {
+            '"', '\'' -> { quote = c; cur.append(c) }
+            ';', '\n', '\r' -> { parts.add(cur.toString()); cur.clear() }
+            else -> cur.append(c)
+        }
+        i++
+    }
+    parts.add(cur.toString())
+    return parts
+}
+
+/** Lepas tanda kutip luar value ("..." / '...') dan unescape \", \', \\. */
+internal fun unquoteCookieValue(value: String): String {
+    val v = value.trim()
+    if (v.length >= 2 && (v.first() == '"' || v.first() == '\'') && v.last() == v.first()) {
+        val q = v.first()
+        val inner = StringBuilder()
+        var i = 1
+        while (i < v.length - 1) {
+            val c = v[i]
+            if (c == '\\' && i + 1 < v.length - 1 && (v[i + 1] == q || v[i + 1] == '\\')) {
+                inner.append(v[i + 1]); i += 2
+            } else {
+                inner.append(c); i++
+            }
+        }
+        return inner.toString()
+    }
+    return v
+}
+
+/**
+ * Parse objek JSON {"nama": "nilai", ...}; hanya nilai STRING yang dipakai.
+ * PENYESUAIAN P1-8 (test jsonWithNonStringValue): nilai non-string (angka/bool/null/
+ * objek/array) DILEWATI, bukan diubah jadi string — {"a":1} harus menghasilkan map
+ * kosong. Kalau JSON-nya sendiri rusak -> map kosong.
+ */
+internal fun parseCookieJson(text: String): Map<String, String> {
+    val map = runCatching { Json.decodeFromString<Map<String, JsonElement>>(text) }.getOrNull()
+        ?: return emptyMap()
+    val out = linkedMapOf<String, String>()
+    map.forEach { (key, value) ->
+        val primitive = value as? JsonPrimitive ?: return@forEach
+        if (!primitive.isString) return@forEach
+        out[key] = primitive.content
     }
     return out
 }
