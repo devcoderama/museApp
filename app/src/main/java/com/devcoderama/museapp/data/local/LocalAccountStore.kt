@@ -39,14 +39,17 @@ data class AccountQuota(
     val raw: String = "",
 ) {
     /** Teks ringkas untuk baris daftar chat: "Sisa token: 99% • Reset 30 Sep". */
-    val summary: String
-        get() {
-            val used = weeklyUsedPct
-            val left = if (used != null) "${(100.0 - used).let { if (it == it.toInt().toDouble()) it.toInt().toString() else it.toString() }}%" else null
-            val extra = extraTokensLeft?.let { " + $it" } ?: ""
-            val reset = weeklyReset?.let { " • Reset $it" } ?: ""
-            return if (left != null) "Sisa token: $left$extra$reset" else "Sisa token: —"
-        }
+    val summary: String get() = summary("id")
+
+    /** Versi lokal dari [summary]: "id" = "Sisa token: …", "en" = "Tokens left: …". */
+    fun summary(lang: String): String {
+        val used = weeklyUsedPct
+        val left = if (used != null) "${(100.0 - used).let { if (it == it.toInt().toDouble()) it.toInt().toString() else it.toString() }}%" else null
+        val extra = extraTokensLeft?.let { " + $it" } ?: ""
+        val reset = weeklyReset?.let { " • Reset $it" } ?: ""
+        val label = if (lang == "en") "Tokens left" else "Sisa token"
+        return if (left != null) "$label: $left$extra$reset" else "$label: —"
+    }
 }
 
 @Serializable
@@ -70,14 +73,16 @@ data class LocalMuseAccount(
     val avatarColorIndex: Int get() = (label.hashCode() and 0x7fffffff) % AVATAR_COLORS.size
 
     /** Baris bawah nama di daftar chat: sisa token + kedaluwarsa cookie. */
-    val listSubtitle: String
-        get() {
-            val exp = expiresAtMillis?.let {
-                java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
-            } ?: "?"
-            val expMark = if (isExpired) " — KEDALUWARSA" else ""
-            return "${quota?.summary ?: "Sisa token: —"} • Exp $exp$expMark"
-        }
+    val listSubtitle: String get() = listSubtitle("id")
+
+    /** Versi lokal dari [listSubtitle]. */
+    fun listSubtitle(lang: String): String {
+        val exp = expiresAtMillis?.let {
+            java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
+        } ?: "?"
+        val expMark = if (isExpired) (if (lang == "en") " — EXPIRED" else " — KEDALUWARSA") else ""
+        return "${quota?.summary(lang) ?: (if (lang == "en") "Tokens left: —" else "Sisa token: —")} • Exp $exp$expMark"
+    }
     val expiresAtMillis: Long?
         get() {
             val vml = expires["hatch_vml"]?.takeIf { it > 0 }?.times(1000)

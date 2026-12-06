@@ -24,7 +24,7 @@ private val GlassDark = darkColorScheme(
     surface = Color(0xFF17212B),
     onSurface = Color(0xFFFFFFFF),
     surfaceVariant = Color(0xFF232E3C),
-    onSurfaceVariant = Color(0xFFA8BACB),
+    onSurfaceVariant = Color(0xFFFFFFFF),
     outline = Color(0xFF2B5278),
     error = Color(0xFFEF5350),
 )
@@ -45,8 +45,8 @@ object GlassColors {
     val border = Color(0x1FFFFFFF)
     /** Garis highlight di tepi atas panel kaca. */
     val highlight = Color(0x30FFFFFF)
-    /** Teks sekunder di atas kaca. */
-    val textSecondary = Color(0xFFA8BACB)
+    /** Teks sekunder di atas kaca — putih penuh supaya tetap terbaca di latar gelap. */
+    val textSecondary = Color(0xFFFFFFFF)
     /** Semburat dekoratif di latar (biru Telegram, ungu, teal). */
     val glowBlue = Color(0xFF2B5278)
     val glowPurple = Color(0xFF4A2B6B)

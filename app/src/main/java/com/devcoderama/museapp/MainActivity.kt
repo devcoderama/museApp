@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
@@ -21,11 +23,15 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.devcoderama.museapp.ui.AccountsViewModel
 import com.devcoderama.museapp.ui.ChatViewModel
+import com.devcoderama.museapp.ui.i18n.LanguageStore
+import com.devcoderama.museapp.ui.i18n.LocalStrings
+import com.devcoderama.museapp.ui.i18n.stringsFor
 import com.devcoderama.museapp.ui.screens.AccountsScreen
 import com.devcoderama.museapp.ui.screens.ChatListScreen
 import com.devcoderama.museapp.ui.screens.ChatScreen
 import com.devcoderama.museapp.ui.screens.CreateGroupScreen
 import com.devcoderama.museapp.ui.screens.GroupChatScreen
+import com.devcoderama.museapp.ui.screens.SettingsScreen
 import com.devcoderama.museapp.ui.theme.MuseAppTheme
 
 class MainActivity : ComponentActivity() {
@@ -47,15 +53,20 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = false
         }
         val app = application as MuseApp
+        // Bahasa aplikasi (Pengaturan): Indonesia / English, tersimpan lokal.
+        val languageStore = LanguageStore(applicationContext)
         setContent {
-            MuseAppTheme {
-                val chatVm: ChatViewModel = viewModel(
-                    factory = factory { ChatViewModel(app.chatRepository, app.accountStore, app.db) },
-                )
-                val accountsVm: AccountsViewModel = viewModel(
-                    factory = factory { AccountsViewModel(app.accountStore, app.chatRepository) },
-                )
-                MainNav(chatVm, accountsVm, app)
+            val language by languageStore.language.collectAsState()
+            CompositionLocalProvider(LocalStrings provides stringsFor(language)) {
+                MuseAppTheme {
+                    val chatVm: ChatViewModel = viewModel(
+                        factory = factory { ChatViewModel(app.chatRepository, app.accountStore, app.db) },
+                    )
+                    val accountsVm: AccountsViewModel = viewModel(
+                        factory = factory { AccountsViewModel(app.accountStore, app.chatRepository) },
+                    )
+                    MainNav(chatVm, accountsVm, app, languageStore)
+                }
             }
         }
     }
@@ -70,7 +81,7 @@ class MainActivity : ComponentActivity() {
  *   accounts         -> kelola akun (tambah / tes / token / hapus)
  */
 @Composable
-private fun MainNav(chatVm: ChatViewModel, accountsVm: AccountsViewModel, app: MuseApp) {
+private fun MainNav(chatVm: ChatViewModel, accountsVm: AccountsViewModel, app: MuseApp, languageStore: LanguageStore) {
     val nav = rememberNavController()
     // Transisi layar modern: geser + fade, ala aplikasi chat masa kini.
     NavHost(
@@ -95,6 +106,13 @@ private fun MainNav(chatVm: ChatViewModel, accountsVm: AccountsViewModel, app: M
                 },
                 onCreateGroup = { nav.navigate("create_group") },
                 onOpenAccounts = { nav.navigate("accounts") },
+                onOpenSettings = { nav.navigate("settings") },
+            )
+        }
+        composable("settings") {
+            SettingsScreen(
+                languageStore = languageStore,
+                onBack = { nav.popBackStack() },
             )
         }
         composable(

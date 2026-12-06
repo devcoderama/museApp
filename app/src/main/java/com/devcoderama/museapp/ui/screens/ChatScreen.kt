@@ -69,6 +69,7 @@ import com.devcoderama.museapp.ui.components.AttachmentView
 import com.devcoderama.museapp.ui.components.Avatar
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
+import com.devcoderama.museapp.ui.i18n.S
 import com.devcoderama.museapp.ui.theme.GlassColors
 
 @Composable
@@ -108,6 +109,7 @@ fun ChatScreen(
     var input by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<Attachment?>(null) }
     var showAttachPicker by remember { mutableStateOf(false) }
+    val s = S
     val listState = rememberLazyListState()
     val imeVisible = WindowInsets.isImeVisible
 
@@ -152,7 +154,7 @@ fun ChatScreen(
                 ) {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
+                            Icon(Icons.Default.ArrowBack, contentDescription = s["back"])
                         }
                     }
                     if (activeAccount != null) {
@@ -161,7 +163,7 @@ fun ChatScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(activeAccount.label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                             Text(
-                                activeAccount.listSubtitle,
+                                activeAccount.listSubtitle(s.language),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (activeAccount.isExpired) MaterialTheme.colorScheme.error
                                 else GlassColors.textSecondary,
@@ -169,7 +171,7 @@ fun ChatScreen(
                         }
                     } else {
                         Text(
-                            "Belum ada akun — tambah di tab Akun",
+                            s["no_account_chat"],
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(horizontal = 8.dp),
                         )
@@ -178,7 +180,7 @@ fun ChatScreen(
             }
             if (currentId == null) {
                 Text(
-                    "Pilih thread di bawah, atau langsung ketik untuk memulai chat baru.",
+                    s["no_thread_hint"],
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = GlassColors.textSecondary,
@@ -192,9 +194,9 @@ fun ChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(thread.title, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { chatVm.selectThread(thread.id) }) { Text("Buka") }
+                            IconButton(onClick = { chatVm.selectThread(thread.id) }) { Text(s["open"]) }
                             IconButton(onClick = { chatVm.deleteThread(thread.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Hapus thread")
+                                Icon(Icons.Default.Delete, contentDescription = s["delete_thread"])
                             }
                         }
                     }
@@ -221,7 +223,7 @@ fun ChatScreen(
                 }
             }
             error?.let {
-                Text("Error: $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
+                Text(s["error_prefix", it], color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
             }
             // Lampiran yang dipilih, sebelum dikirim.
             pendingAttachment?.let { att ->
@@ -240,7 +242,7 @@ fun ChatScreen(
                             modifier = Modifier.weight(1f).padding(start = 8.dp),
                         )
                         IconButton(onClick = { pendingAttachment = null }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Hapus lampiran")
+                            Icon(Icons.Default.Close, contentDescription = s["remove_attachment"])
                         }
                     }
                 }
@@ -258,19 +260,19 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = { chatVm.newThread() }) {
-                        Icon(Icons.Default.Add, contentDescription = "Chat baru")
+                        Icon(Icons.Default.Add, contentDescription = s["new_chat"])
                     }
                     IconButton(
                         onClick = { showAttachPicker = true },
                         enabled = !generating,
                     ) {
-                        Icon(Icons.Default.AttachFile, contentDescription = "Lampirkan foto, video, atau file")
+                        Icon(Icons.Default.AttachFile, contentDescription = s["attach_desc"])
                     }
                     OutlinedTextField(
                         value = input,
                         onValueChange = { input = it },
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text("Tulis pesan ke Muse…") },
+                        placeholder = { Text(s["input_hint"]) },
                         enabled = !generating,
                         maxLines = 4,
                     )
@@ -278,7 +280,7 @@ fun ChatScreen(
                         onClick = { chatVm.send(input, pendingAttachment); input = ""; pendingAttachment = null },
                         enabled = (input.isNotBlank() || pendingAttachment != null) && !generating,
                     ) {
-                        Icon(Icons.Default.Send, contentDescription = "Kirim")
+                        Icon(Icons.Default.Send, contentDescription = s["send"])
                     }
                 }
             }
@@ -288,19 +290,19 @@ fun ChatScreen(
     if (showAttachPicker) {
         AlertDialog(
             onDismissRequest = { showAttachPicker = false },
-            title = { Text("Lampirkan") },
-            text = { Text("Foto atau video dari galeri, atau file apa pun dari HP.") },
+            title = { Text(s["attach_title"]) },
+            text = { Text(s["attach_text"]) },
             confirmButton = {
                 TextButton(onClick = {
                     showAttachPicker = false
                     mediaLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                }) { Text("Foto / Video") }
+                }) { Text(s["photo_video"]) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     showAttachPicker = false
                     fileLauncher.launch("*/*")
-                }) { Text("File") }
+                }) { Text(s["file"]) }
             },
         )
     }

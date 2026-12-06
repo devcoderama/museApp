@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.FloatingActionButton
@@ -47,6 +48,7 @@ import com.devcoderama.museapp.ui.components.Avatar
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
 import com.devcoderama.museapp.ui.components.GroupAvatar
+import com.devcoderama.museapp.ui.i18n.S
 
 /**
  * Layar utama ala Telegram (lihat screenshot Nekogram user):
@@ -62,7 +64,9 @@ fun ChatListScreen(
     onOpenGroup: (String) -> Unit,
     onCreateGroup: () -> Unit,
     onOpenAccounts: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
+    val s = S
     val accounts by accountsVm.accounts.collectAsState()
     val groups by chatVm.groups.collectAsState()
     val threads by chatVm.threads.collectAsState()
@@ -90,13 +94,16 @@ fun ChatListScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "museApp",
+                            s["app_title"],
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f),
                         )
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Default.Settings, contentDescription = s["settings"])
+                        }
                         IconButton(onClick = onOpenAccounts) {
-                            Icon(Icons.Default.Person, contentDescription = "Kelola akun")
+                            Icon(Icons.Default.Person, contentDescription = s["manage_accounts"])
                         }
                     }
                 }
@@ -105,14 +112,13 @@ fun ChatListScreen(
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    placeholder = { Text("Cari Obrolan") },
+                    placeholder = { Text(s["search_hint"]) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
                 )
                 if (accounts.isEmpty() && groups.isEmpty()) {
                     Text(
-                        "Belum ada akun Muse. Ketuk ikon orang di atas untuk tambah akun, " +
-                            "lalu kembali ke sini untuk chat.",
+                        s["empty_hint"],
                         modifier = Modifier.padding(16.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -134,7 +140,7 @@ fun ChatListScreen(
                     if (shownGroups.isNotEmpty()) {
                         item {
                             Text(
-                                "Grup Muse",
+                                s["groups_title"],
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
@@ -161,7 +167,7 @@ fun ChatListScreen(
                     .padding(16.dp)
                     .navigationBarsPadding()
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Buat grup")
+                Icon(Icons.Default.Add, contentDescription = s["create_group"])
             }
         }
     }
@@ -173,6 +179,7 @@ private fun AccountRow(
     lastMessage: String?,
     onClick: () -> Unit,
 ) {
+    val s = S
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -199,7 +206,7 @@ private fun AccountRow(
             }
             // Di bawah nama: sisa token + kedaluwarsa cookie (permintaan user).
             Text(
-                account.listSubtitle,
+                account.listSubtitle(s.language),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (account.isExpired) MaterialTheme.colorScheme.error
                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -225,6 +232,7 @@ private fun GroupRow(
     memberLabels: List<String>,
     onClick: () -> Unit,
 ) {
+    val s = S
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -244,7 +252,7 @@ private fun GroupRow(
                 )
             }
             Text(
-                "${memberLabels.joinToString(", ")} • ${memberLabels.size} Muse",
+                s["group_members", memberLabels.joinToString(", "), memberLabels.size],
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

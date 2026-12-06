@@ -61,6 +61,7 @@ import com.devcoderama.museapp.ui.components.Avatar
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
 import com.devcoderama.museapp.ui.components.GroupAvatar
+import com.devcoderama.museapp.ui.i18n.S
 import com.devcoderama.museapp.ui.theme.GlassColors
 
 /**
@@ -85,6 +86,7 @@ fun GroupChatScreen(
     var input by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<Attachment?>(null) }
     var showAttachPicker by remember { mutableStateOf(false) }
+    val s = S
     val listState = rememberLazyListState()
     val imeVisible = WindowInsets.isImeVisible
     val context = LocalContext.current
@@ -121,13 +123,13 @@ fun GroupChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
+                        Icon(Icons.Default.ArrowBack, contentDescription = s["back"])
                     }
                     val memberLabels = group?.memberIds?.mapNotNull { id -> accounts.firstOrNull { it.id == id }?.label } ?: emptyList()
                     GroupAvatar(memberLabels = memberLabels, size = 40.dp)
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(group?.title ?: "Grup", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text(group?.title ?: s["group_default"], fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                         Text(
                             memberLabels.joinToString(", "),
                             style = MaterialTheme.typography.bodySmall,
@@ -151,7 +153,7 @@ fun GroupChatScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.padding(8.dp))
                             Text(
-                                replying?.let { "$it sedang mengetik…" } ?: "Menunggu jawaban…",
+                                replying?.let { s["typing", it] } ?: s["waiting_reply"],
                                 color = GlassColors.textSecondary,
                             )
                         }
@@ -159,7 +161,7 @@ fun GroupChatScreen(
                 }
             }
             error?.let {
-                Text("Error: $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
+                Text(s["error_prefix", it], color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
             }
             pendingAttachment?.let { att ->
                 GlassPanel(
@@ -177,7 +179,7 @@ fun GroupChatScreen(
                             modifier = Modifier.weight(1f).padding(start = 8.dp),
                         )
                         IconButton(onClick = { pendingAttachment = null }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Hapus lampiran")
+                            Icon(Icons.Default.Close, contentDescription = s["remove_attachment"])
                         }
                     }
                 }
@@ -197,13 +199,13 @@ fun GroupChatScreen(
                         onClick = { showAttachPicker = true },
                         enabled = !generating,
                     ) {
-                        Icon(Icons.Default.AttachFile, contentDescription = "Lampirkan foto, video, atau file")
+                        Icon(Icons.Default.AttachFile, contentDescription = s["attach_desc"])
                     }
                     OutlinedTextField(
                         value = input,
                         onValueChange = { input = it },
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text("Tulis pesan ke grup…") },
+                        placeholder = { Text(s["input_hint_group"]) },
                         enabled = !generating,
                         maxLines = 4,
                     )
@@ -211,7 +213,7 @@ fun GroupChatScreen(
                         onClick = { chatVm.sendGroup(input, pendingAttachment); input = ""; pendingAttachment = null },
                         enabled = (input.isNotBlank() || pendingAttachment != null) && !generating,
                     ) {
-                        Icon(Icons.Default.Send, contentDescription = "Kirim")
+                        Icon(Icons.Default.Send, contentDescription = s["send"])
                     }
                 }
             }
@@ -221,19 +223,19 @@ fun GroupChatScreen(
     if (showAttachPicker) {
         AlertDialog(
             onDismissRequest = { showAttachPicker = false },
-            title = { Text("Lampirkan") },
-            text = { Text("Foto atau video dari galeri, atau file apa pun dari HP. Lampiran ditempel ke tiap jawaban anggota grup.") },
+            title = { Text(s["attach_title"]) },
+            text = { Text(s["attach_text_group"]) },
             confirmButton = {
                 TextButton(onClick = {
                     showAttachPicker = false
                     mediaLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                }) { Text("Foto / Video") }
+                }) { Text(s["photo_video"]) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     showAttachPicker = false
                     fileLauncher.launch("*/*")
-                }) { Text("File") }
+                }) { Text(s["file"]) }
             },
         )
     }

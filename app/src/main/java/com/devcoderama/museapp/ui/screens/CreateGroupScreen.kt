@@ -43,6 +43,7 @@ import com.devcoderama.museapp.ui.AccountsViewModel
 import com.devcoderama.museapp.ui.components.Avatar
 import com.devcoderama.museapp.ui.components.GlassBackground
 import com.devcoderama.museapp.ui.components.GlassPanel
+import com.devcoderama.museapp.ui.i18n.S
 import com.devcoderama.museapp.ui.theme.GlassColors
 
 /**
@@ -58,6 +59,7 @@ fun CreateGroupScreen(
 ) {
     val accounts by accountsVm.accounts.collectAsState()
     var title by remember { mutableStateOf("") }
+    val s = S
     val selected = remember { mutableStateListOf<String>() }
     val imeVisible = WindowInsets.isImeVisible
 
@@ -75,10 +77,10 @@ fun CreateGroupScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onCancel) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Kembali")
+                        Icon(Icons.Default.ArrowBack, contentDescription = s["back"])
                     }
                     Text(
-                        "Buat Grup Muse",
+                        s["create_group_title"],
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                     )
@@ -90,8 +92,7 @@ fun CreateGroupScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
                 Text(
-                    "Anggota grup menjawab bergiliran, satu per satu. Satu akun aktif " +
-                        "dalam satu waktu, jadi jawaban muncul berurutan, bukan bersamaan.",
+                    s["create_group_desc"],
                     style = MaterialTheme.typography.bodyMedium,
                     color = GlassColors.textSecondary,
                     modifier = Modifier.padding(bottom = 12.dp),
@@ -99,12 +100,12 @@ fun CreateGroupScreen(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Nama grup (mis. Tim Riset)") },
+                    label = { Text(s["group_name_hint"]) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
                 Text(
-                    "Tambah anggota (${selected.size} dipilih):",
+                    s["add_members", selected.size],
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
                 )
@@ -129,7 +130,7 @@ fun CreateGroupScreen(
                             Column {
                                 Text(acc.label, fontWeight = FontWeight.Bold)
                                 Text(
-                                    acc.listSubtitle,
+                                    acc.listSubtitle(s.language),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = GlassColors.textSecondary,
                                 )
@@ -151,16 +152,16 @@ fun CreateGroupScreen(
                         onClick = { onCreate(title.trim(), selected.toList()) },
                         enabled = selected.size >= 2,
                         modifier = Modifier.weight(1f),
-                    ) { Text("Buat grup (${selected.size})") }
+                    ) { Text(s["create_group_btn", selected.size]) }
                     Spacer(modifier = Modifier.width(8.dp))
                     androidx.compose.material3.OutlinedButton(
                         onClick = onCancel,
-                    ) { Text("Batal") }
+                    ) { Text(s["cancel"]) }
                 }
             }
             if (selected.size < 2) {
                 Text(
-                    "Pilih minimal 2 akun Muse untuk grup.",
+                    s["min_members"],
                     style = MaterialTheme.typography.bodySmall,
                     color = GlassColors.textSecondary,
                     modifier = Modifier.padding(start = 16.dp, bottom = 12.dp),
