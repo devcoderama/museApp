@@ -1,16 +1,19 @@
-# Screenshot UI — museApp v0.3 (ala Telegram)
+# Screenshot UI — museApp v0.4 (tema kaca)
 
-Tampilan aplikasi museApp v0.3 (Kotlin + Jetpack Compose, Material 3, tema
-gelap ala Telegram/Nekogram). Layar utama bukan lagi tab bawah, melainkan
-**daftar obrolan** seperti Telegram.
+Tampilan aplikasi museApp v0.4 (Kotlin + Jetpack Compose, Material 3,
+**tema kaca / glassmorphism**): latar gelap bersemburat biru/ungu/teal,
+panel semi-transparan berbingkai tipis di bar atas, kolom input, dan kartu,
+plus animasi modern (transisi layar, pesan muncul fade + scale). Layar utama
+tetap **daftar obrolan** seperti Telegram.
 
 > **Catatan:** gambar di bawah ini adalah *preview* yang digambar dari kode
 > UI (`ChatListScreen.kt`, `ChatScreen.kt`, `GroupChatScreen.kt`,
-> `CreateGroupScreen.kt`) — bukan tangkapan layar perangkat. Aplikasi belum
-> pernah dijalankan di HP/emulator saat gambar ini dibuat, jadi warna dan
-> susunan bisa sedikit berbeda dari hasil akhir. Kalau sudah ada tangkapan
-> layar asli, ganti file PNG di `docs/screnshot/` dengan nama yang sama dan
-> README ini langsung menampilkan yang baru.
+> `CreateGroupScreen.kt`, `Glass.kt`) — bukan tangkapan layar perangkat.
+> Aplikasi belum pernah dijalankan di HP/emulator saat gambar ini dibuat,
+> jadi warna dan susunan bisa sedikit berbeda dari hasil akhir. Kalau sudah
+> ada tangkapan layar asli, ganti file PNG di `docs/screnshot/` dengan nama
+> yang sama dan README ini langsung menampilkan yang baru. Gambar digambar
+> ulang dengan `docs/render_v04.py`.
 
 ## 1. Daftar obrolan — akun Muse + grup
 
@@ -24,9 +27,10 @@ Tombol `+` di kanan bawah -> buat grup baru.
 
 ## 2. Chat 1:1 — ketuk profil akun
 
-Bar atas menampilkan avatar + nama akun + sisa token / kedaluwarsa cookie.
-Bubble pengguna (biru, kanan) dan jawaban Muse (abu-abu), lalu kolom input
-di bawah.
+Bar atas kaca menampilkan avatar + nama akun + sisa token / kedaluwarsa
+cookie. Bubble pengguna (biru kaca, kanan) dan jawaban Muse (kaca abu-abu),
+lalu kolom input kaca di bawah — tombol klip di samping kolom input untuk
+**melampirkan foto, video, atau file** (baru di v0.4).
 
 ![Chat 1:1](screnshot/02-chat.png)
 
@@ -35,8 +39,8 @@ di bawah.
 Tiap balasan Muse di grup menampilkan **avatar + nama akun pengirimnya** di
 atas bubble, persis seperti anggota grup di Telegram. Pesan sendiri rata
 kanan tanpa avatar. Saat satu anggota sedang menjawab, tampil
-`"<nama> sedang mengetik…"`.
-
+`"<nama> sedang mengetik…"`. Kolom input kaca juga punya tombol klip untuk
+lampiran — lampiran ditempel ke tiap jawaban anggota grup.
 ![Chat grup](screnshot/03-group-chat.png)
 
 ## 4. Buat grup — tambah anggota satu per satu
@@ -67,4 +71,5 @@ pernah dicek, tampil `Sisa token: —`.
 
 Semua gambar berukuran 1080×1920 (PNG). Untuk menambah layar baru, simpan
 dengan nama `05-nama-layar.png` di folder yang sama dan tambahkan bagiannya
-di README ini.
+di README ini. Untuk menggambar ulang keempat gambar di atas, jalankan
+`python3 docs/render_v04.py` dari root repo.
