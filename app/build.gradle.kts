@@ -47,7 +47,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 (P1-7): minify + shrink resources untuk APK release.
+            // Aturan keep di proguard-rules.pro melindungi Room,
+            // kotlinx-serialization, dan WebView/JS interface.
+            isMinifyEnabled = true
+            isShrinkResources = true
             if (System.getenv("KEYSTORE_PASSWORD") != null) {
                 signingConfig = signingConfigs.getByName("release")
             }
