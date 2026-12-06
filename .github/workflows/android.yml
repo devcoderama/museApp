@@ -78,4 +78,6 @@ jobs:
 
             Dibuat otomatis dari commit ${{ github.sha }} di branch main.
             Unduh APK-nya, instal di HP, lalu login muse.ai di dalam aplikasi.
-          files: museApp-${{ env.VERSION_NAME }}-debug.apk
+          files: |
+            app/build/outputs/apk/debug/app-debug.apk
+            museApp-${{ env.VERSION_NAME }}-debug.apk
