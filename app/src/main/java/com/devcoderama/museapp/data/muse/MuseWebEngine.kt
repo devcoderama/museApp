@@ -279,7 +279,7 @@ class MuseWebEngine(context: Context) {
         /** Dialog saja (tanpa aria-modal) — dipakai resetThreadIfNeeded(). */
         const val DIALOG_ROLE_ONLY = """[role="dialog"]"""
         /** Tombol tutup dialog (Settings). */
-        const val DIALOG_CLOSE_BUTTON = """button[aria-label*="close" i],button[aria-label*="Close"]"""
+        const val DIALOG_CLOSE_BUTTON = """button[aria-label*="close" i],button[aria-label*="Close"],button[aria-label*="tutup" i]"""
         /** Tombol tutup dialog apa pun (reset thread). */
         const val DIALOG_CLOSE_BUTTON_ANY = """button[aria-label*="close" i],button"""
         /** Tombol "more" di dock (membuka menu Settings). */
@@ -291,7 +291,7 @@ class MuseWebEngine(context: Context) {
         /** Tombol/teks di dalam menu dropdown. */
         const val MENU_BUTTONS = "[role=menu] button,[role=menu] span,[role=menu] div"
         /** Label menu Settings (isi array JS, tanpa [ ]). */
-        const val SETTINGS_LABELS_JS = "'Settings','設定','设置'"
+        const val SETTINGS_LABELS_JS = "'Settings','Pengaturan','設定','设置'"
     }
 
     /** true begitu onShowFileChooser terpanggil (tanda tombol lampiran bekerja). Internal: dipakai [MuseWebAttachments]. */

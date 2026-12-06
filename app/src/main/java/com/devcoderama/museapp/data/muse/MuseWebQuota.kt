@@ -2,6 +2,13 @@ package com.devcoderama.museapp.data.muse
 
 import kotlinx.coroutines.delay
 
+/** Kata kunci penanda dialog Usage, per bahasa UI web muse.ai. */
+internal val USAGE_DIALOG_KEYWORDS = listOf("Usage", "Penggunaan", "用量", "使用量")
+
+/** True kalau teks dialog mengandung bagian Usage (bahasa apa pun di atas). */
+internal fun isUsageDialogText(txt: String): Boolean =
+    USAGE_DIALOG_KEYWORDS.any { txt.contains(it, ignoreCase = true) }
+
 /**
  * Baca kuota akun dari panel Settings web muse.ai (port engine.py quota()).
  * Panel: tombol dock "more" (Settings) -> menu Settings -> dialog General
@@ -73,7 +80,7 @@ internal class MuseWebQuota(private val engine: MuseWebEngine) {
         val deadline3 = System.currentTimeMillis() + 12_000
         while (System.currentTimeMillis() < deadline3) {
             val txt = engine.evalString(quotaDialogJs).orEmpty()
-            if (txt.contains("Usage", ignoreCase = true) || txt.contains("用量") || txt.contains("使用量")) {
+            if (isUsageDialogText(txt)) {
                 engine.evalString(quotaCloseJs)
                 return txt
             }
