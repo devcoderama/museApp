@@ -93,8 +93,11 @@ fun ChatScreen(
     val error by chatVm.error.collectAsState()
     val accounts by accountsVm.accounts.collectAsState()
     val selectedId by accountsVm.selectedId.collectAsState()
-    val activeAccount = accounts.firstOrNull { it.id == (accountId ?: selectedId) }
-        ?: accounts.firstOrNull { it.id == selectedId } ?: accounts.firstOrNull { it.enabled }
+    // P1-3: akun aktif HANYA akun yang diminta route / dipilih DAN masih
+    // aktif. Tanpa fallback ke akun enabled lain: kalau tidak ada akun yang
+    // bisa dipakai, activeAccount null dan bar atas menampilkan state
+    // "pilih akun" (bukan tiba-tiba memakai akun lain).
+    val activeAccount = accounts.firstOrNull { it.id == (accountId ?: selectedId) }?.takeIf { it.enabled }
 
     // Engine WebView dibuat sekali di MuseApp.onCreate dan hidup selama
     // aplikasi; layar ini hanya menampilkannya (1dp, tersembunyi) — tidak
@@ -218,8 +221,10 @@ fun ChatScreen(
                             )
                         }
                     } else {
+                        // P1-3: bedakan "belum ada akun sama sekali" dengan
+                        // "ada akun, tapi tidak ada yang dipilih/aktif".
                         Text(
-                            s["no_account_chat"],
+                            if (accounts.isEmpty()) s["no_account_chat"] else s["no_account_selected"],
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(horizontal = 8.dp),
                         )

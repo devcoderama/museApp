@@ -87,7 +87,10 @@ fun AccountsScreen(vm: AccountsViewModel, onOpenLogin: (String) -> Unit) {
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (acc in accounts) {
-                    AccountCard(acc, selectedId == acc.id, vm)
+                    // P1-3: badge "AKTIF" hanya untuk kartu yang benar-benar
+                    // terpilih DAN masih aktif. Akun yang dipilih lalu
+                    // di-disable tidak lagi tampil sebagai akun aktif.
+                    AccountCard(acc, selectedId == acc.id && acc.enabled, vm)
                 }
             }
         }

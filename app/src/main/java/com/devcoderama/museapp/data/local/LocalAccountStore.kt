@@ -54,7 +54,9 @@ data class AccountQuota(
 
 @Serializable
 data class LocalMuseAccount(
-    val id: String = UUID.randomUUID().toString().take(12),
+    // P1-3: ID akun penuh (UUID 36 karakter). Dulu dipotong jadi 12 karakter
+    // (take(12)) sehingga dua akun bisa kebetulan ber-ID sama.
+    val id: String = UUID.randomUUID().toString(),
     val label: String,
     val cookies: Map<String, String> = emptyMap(),
     val expires: Map<String, Long> = emptyMap(),
@@ -110,30 +112,73 @@ class LocalAccountStore(context: Context) {
         )
     }
 
+    // P1-3: diisi loadAccounts() kalau ada ID lama yang dimigrasi; init
+    // lalu menyimpan hasil migrasinya sekali. Harus dideklarasi sebelum
+    // _accounts karena loadAccounts() dipanggil dari initializer itu.
+    private var idsMigratedOnLoad = false
+
     private val _accounts = MutableStateFlow(loadAccounts())
     val accounts: StateFlow<List<LocalMuseAccount>> = _accounts.asStateFlow()
 
     private val _selectedId = MutableStateFlow(prefs.getString(KEY_SELECTED, null))
     val selectedId: StateFlow<String?> = _selectedId.asStateFlow()
 
+    init {
+        // P1-3: kalau load tadi memigrasi ID lama (pendek/duplikat), simpan
+        // hasil migrasinya sekali supaya ID baru yang unik itu yang dipakai
+        // seterusnya, bukan di-regenerate lagi di setiap start aplikasi.
+        if (idsMigratedOnLoad) persist(_accounts.value)
+    }
+
+    /**
+     * P1-3: akun yang sedang dipilih — HANYA akun yang tersimpan sebagai
+     * pilihan DAN masih ada di daftar DAN masih aktif (enabled).
+     *
+     * Tidak ada lagi fallback diam-diam ke akun enabled pertama: kalau akun
+     * yang dipilih di-disable atau dihapus, hasilnya null dan UI harus
+     * menampilkan state "pilih akun" yang jelas, bukan tiba-tiba pindah
+     * ke akun lain. ID pilihan yang usang sengaja tetap tersimpan di
+     * [KEY_SELECTED] supaya pilihan pulih sendiri kalau akun itu
+     * diaktifkan lagi.
+     */
     val selectedAccount: LocalMuseAccount?
-        get() = _accounts.value.firstOrNull { it.id == _selectedId.value }
-            ?: _accounts.value.firstOrNull { it.enabled }
+        get() {
+            val id = _selectedId.value ?: return null
+            return _accounts.value.firstOrNull { it.id == id && it.enabled }
+        }
 
     private fun loadAccounts(): List<LocalMuseAccount> {
         val raw = prefs.getString(KEY_ACCOUNTS, null) ?: return emptyList()
-        return runCatching { json.decodeFromString<List<LocalMuseAccount>>(raw) }.getOrDefault(emptyList())
+        val decoded = runCatching { json.decodeFromString<List<LocalMuseAccount>>(raw) }.getOrDefault(emptyList())
+        val migrated = migrateLegacyAccountIds(decoded)
+        idsMigratedOnLoad = migrated.map { it.id } != decoded.map { it.id }
+        return migrated
     }
 
     private fun persist(list: List<LocalMuseAccount>) {
-        prefs.edit().putString(KEY_ACCOUNTS, json.encodeToString(list)).apply()
-        _accounts.value = list
+        // P1-3: tegakkan invarian di setiap penulisan — daftar yang
+        // tersimpan tidak pernah berisi ID duplikat/pendek, apa pun jalur
+        // yang menulisnya (tambah akun, impor batch, dsb.).
+        val clean = migrateLegacyAccountIds(list)
+        prefs.edit().putString(KEY_ACCOUNTS, json.encodeToString(clean)).apply()
+        _accounts.value = clean
     }
 
+    /**
+     * P1-3: hanya simpan pilihan yang valid. ID yang tidak ada di daftar
+     * (mis. sisa dari data lama / ID yang sudah dihapus) dan ID akun yang
+     * sedang nonaktif diabaikan — pilihan lama tetap apa adanya, jangan
+     * menimpa dengan ID yang tidak bisa dipakai. `null` membersihkan pilihan.
+     */
     fun select(id: String?) {
-        if (id == null) prefs.edit().remove(KEY_SELECTED).apply()
-        else prefs.edit().putString(KEY_SELECTED, id).apply()
-        _selectedId.value = id
+        if (id == null) {
+            prefs.edit().remove(KEY_SELECTED).apply()
+            _selectedId.value = null
+            return
+        }
+        val target = _accounts.value.firstOrNull { it.id == id && it.enabled } ?: return
+        prefs.edit().putString(KEY_SELECTED, target.id).apply()
+        _selectedId.value = target.id
     }
 
     /** Dipanggil setelah login WebView berhasil / tempel cookie. */
@@ -147,7 +192,10 @@ class LocalAccountStore(context: Context) {
             expires = expires.filterValues { it > 0 },
         )
         persist(_accounts.value + acc)
-        if (_selectedId.value == null) select(acc.id)
+        // P1-3: pilih otomatis hanya kalau saat ini tidak ada akun yang
+        // bisa dipakai (belum ada pilihan, atau pilihan lama menunjuk akun
+        // yang sudah di-disable/dihapus). Jangan menimpa pilihan yang ada.
+        if (selectedAccount == null) select(acc.id)
         return acc
     }
 
@@ -182,7 +230,10 @@ class LocalAccountStore(context: Context) {
 
     fun delete(id: String) {
         persist(_accounts.value.filter { it.id != id })
-        if (_selectedId.value == id) select(_accounts.value.firstOrNull { it.enabled }?.id)
+        // P1-3: kalau yang dihapus adalah akun yang sedang dipilih,
+        // bersihkan pilihan — jangan diam-diam pindah ke akun lain.
+        // UI lalu menampilkan state "pilih akun".
+        if (_selectedId.value == id) select(null)
     }
 
     fun touchUsed(id: String) {
@@ -194,6 +245,37 @@ class LocalAccountStore(context: Context) {
     companion object {
         private const val KEY_ACCOUNTS = "accounts_json"
         private const val KEY_SELECTED = "selected_id"
+    }
+}
+
+/**
+ * P1-3: migrasi ID akun lama ke UUID penuh yang unik.
+ *
+ * Aturan: sebuah ID dipertahankan hanya kalau (a) bisa di-parse sebagai
+ * UUID penuh (36 karakter) dan (b) belum dipakai akun lain di daftar.
+ * ID yang kosong, pendek (mis. 12 karakter dari `take(12)` versi lama),
+ * atau duplikat diganti UUID baru — kemunculan pertama dari sebuah ID
+ * duplikat dipertahankan, kemunculan berikutnya diganti. Fungsi ini murni
+ * (tidak menyentuh storage), jadi aman dipanggil dari load maupun dari
+ * setiap penulisan, dan mudah di-unit-test.
+ *
+ * Catatan: ID baru TIDAK merambat ke `ChatThreadEntity.accountId` /
+ * `GroupEntity.memberIds` yang merujuk ID lama (kolom itu hanya info —
+ * thread lama tetap bisa dibuka dari daftar thread). Yang dijamin di sini:
+ * tidak ada lagi dua akun dengan ID sama.
+ */
+fun migrateLegacyAccountIds(accounts: List<LocalMuseAccount>): List<LocalMuseAccount> {
+    val seen = mutableSetOf<String>()
+    return accounts.map { acc ->
+        val valid = acc.id.isNotBlank() && runCatching { UUID.fromString(acc.id) }.isSuccess
+        if (valid && seen.add(acc.id)) acc
+        else {
+            var fresh: String
+            do {
+                fresh = UUID.randomUUID().toString()
+            } while (!seen.add(fresh))
+            acc.copy(id = fresh)
+        }
     }
 }
 

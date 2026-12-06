@@ -56,6 +56,13 @@ diubah hanya file itu.
    (hapus cookie muse.ai → set cookie akun baru → `CookieManager.flush()`),
    load `/thread/new`, tunggu ready. Hanya satu akun aktif karena
    `CookieManager` global per aplikasi.
+   **ID & pilihan akun (P1-3):** ID akun adalah UUID penuh (36 karakter);
+   ID lama yang pendek (12 karakter) atau duplikat dimigrasi ke UUID baru
+   saat daftar dimuat. `selectedAccount` hanya mengembalikan akun yang
+   dipilih DAN masih aktif — tanpa fallback diam-diam ke akun lain. Kalau
+   akun yang dipilih di-disable/dihapus, aplikasi menampilkan state
+   "pilih akun", bukan tiba-tiba memakai akun lain; `select()` menolak ID
+   yang tidak ada di daftar atau milik akun nonaktif.
 4. **Tes akun:** `MuseChatRepository.testAccount()` → `MuseSessionApi`
    (`/api/session` + wake VM). Cookie hasil rotasi (`Set-Cookie`) selalu
    disimpan kembali — nilai lama bisa dicabut upstream.

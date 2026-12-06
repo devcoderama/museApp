@@ -27,11 +27,21 @@ class AccountsViewModel(
     fun clearMessage() { _message.value = null }
 
     fun selectAccount(id: String?) {
+        if (id == null) {
+            store.select(null)
+            return
+        }
+        val acc = store.accounts.value.firstOrNull { it.id == id } ?: return
+        // P1-3: akun nonaktif tidak bisa dipilih — jangan diam-diam pindah
+        // WebView ke akun itu, dan jangan simpan pilihannya. Beri tahu user.
+        if (!acc.enabled) {
+            _message.value = "Akun '${acc.label}' nonaktif — aktifkan dulu sebelum memilih."
+            return
+        }
         store.select(id)
         // Pindah akun berikutnya akan diterapkan saat chat berikutnya
         // (WebView di-set ulang cookie-nya di MuseChatRepository.switchTo).
         viewModelScope.launch {
-            val acc = store.accounts.value.firstOrNull { it.id == id } ?: return@launch
             runCatching { repo.switchTo(acc) }
                 .onFailure { _message.value = it.message }
         }
