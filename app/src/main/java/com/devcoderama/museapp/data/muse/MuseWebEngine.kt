@@ -159,6 +159,80 @@ class MuseWebEngine(context: Context) {
         return false
     }
 
+    // ---------- Kuota (Settings panel) — port muse2api/engine.py quota() ----------
+    // Panel: tombol dock "more" (Settings) -> menu Settings -> dialog General -> Usage.
+    // Bedanya dengan engine.py: klik dilakukan lewat element.click() di JS,
+    // bukan CDP Input.dispatchMouseEvent — WebView tidak punya CDP mouse.
+    // Mengembalikan teks mentah dialog, atau null kalau panel tidak muncul.
+
+    private val quotaSettingsJs = """(function(){
+        function visible(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';}
+        var labels=['Settings','設定','设置'];
+        var b=[...document.querySelectorAll('[data-testid="hatch-dock-more"]')].find(visible)
+            ||[...document.querySelectorAll('button,[role=button]')].find(function(e){
+                return visible(e)&&labels.includes((e.getAttribute('aria-label')||'').trim());});
+        if(!b)return 'not-found';
+        b.click();return 'clicked';
+    })()"""
+
+    private val quotaMenuJs = """(function(){
+        function visible(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';}
+        var labels=['Settings','設定','设置'];
+        function exact(e){return labels.includes((e.textContent||'').trim());}
+        var b=[...document.querySelectorAll('[role=menuitem]')].find(function(e){
+                return visible(e)&&(exact(e)||[...e.querySelectorAll('span,div')].some(exact));})
+            ||[...document.querySelectorAll('[role=menu] button,[role=menu] span,[role=menu] div')]
+                .find(function(e){return visible(e)&&exact(e);});
+        if(!b)return 'not-found';
+        b.click();return 'clicked';
+    })()"""
+
+    private val quotaDialogJs = """(function(){
+        var d=[...document.querySelectorAll('[role=dialog],[aria-modal=true]')]
+            .find(function(e){return e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';});
+        return d?(d.innerText||''):'';
+    })()"""
+
+    private val quotaCloseJs = """(function(){
+        var d=[...document.querySelectorAll('[role=dialog],[aria-modal=true]')]
+            .find(function(e){return e.getClientRects().length>0;});
+        if(!d)return 'no-dialog';
+        var b=d.querySelector('button[aria-label*="close" i],button[aria-label*="Close"]');
+        if(b){b.click();return 'closed';}
+        return 'no-button';
+    })()"""
+
+    /** Baca teks panel Usage untuk akun yang sedang aktif di WebView. */
+    suspend fun readQuotaText(): String? {
+        if (!waitReady()) return null
+        val deadline = System.currentTimeMillis() + 8_000
+        var clicked = false
+        while (System.currentTimeMillis() < deadline) {
+            if (evalString(quotaSettingsJs) == "clicked") { clicked = true; break }
+            delay(200)
+        }
+        if (!clicked) return null
+        delay(600)
+        val deadline2 = System.currentTimeMillis() + 8_000
+        clicked = false
+        while (System.currentTimeMillis() < deadline2) {
+            if (evalString(quotaMenuJs) == "clicked") { clicked = true; break }
+            delay(200)
+        }
+        if (!clicked) return null
+        val deadline3 = System.currentTimeMillis() + 12_000
+        while (System.currentTimeMillis() < deadline3) {
+            val txt = evalString(quotaDialogJs).orEmpty()
+            if (txt.contains("Usage", ignoreCase = true) || txt.contains("用量") || txt.contains("使用量")) {
+                evalString(quotaCloseJs)
+                return txt
+            }
+            delay(300)
+        }
+        evalString(quotaCloseJs)
+        return null
+    }
+
     private val pollJs = """(function(){
         var els=[...document.querySelectorAll('*')].filter(function(e){
             var s=getComputedStyle(e);
