@@ -1,7 +1,4 @@
-@file:OptIn(ExperimentalFoundationApi::class)
-
 package com.devcoderama.museapp.ui.screens
-import androidx.compose.foundation.ExperimentalFoundationApi
 
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
@@ -35,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -100,9 +96,7 @@ fun AccountsScreen(vm: AccountsViewModel) {
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (acc in accounts) {
-                    androidx.compose.foundation.layout.Box(modifier = Modifier.animateItemPlacement()) {
-                        AccountCard(acc, selectedId == acc.id, vm)
-                    }
+                    AccountCard(acc, selectedId == acc.id, vm)
                 }
             }
         }
@@ -206,7 +200,7 @@ private fun AddAccountSection(vm: AccountsViewModel, onAdded: () -> Unit) {
                             WebView(ctx).apply {
                                 // Latar transparan: sebelum halaman termuat,
                                 // yang terlihat panel kaca, bukan kotak hitam.
-                                setBackgroundColor(Color.Transparent.toArgb())
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 CookieManager.getInstance().setAcceptCookie(true)

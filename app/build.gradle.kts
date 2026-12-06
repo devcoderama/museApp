@@ -10,6 +10,11 @@ android {
     namespace = "com.devcoderama.museapp"
     compileSdk = 35
 
+    // BuildConfig dipakai Pengaturan untuk menampilkan versi aplikasi.
+    buildFeatures {
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.devcoderama.museapp"
         minSdk = 26
