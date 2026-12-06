@@ -1,58 +1,69 @@
-# Screenshot UI — museApp
+# Screenshot UI — museApp v0.3 (ala Telegram)
 
-Tampilan aplikasi museApp v0.2 (Kotlin + Jetpack Compose, Material 3).
-Dua tab utama: **Chat** dan **Akun**.
+Tampilan aplikasi museApp v0.3 (Kotlin + Jetpack Compose, Material 3, tema
+gelap ala Telegram/Nekogram). Layar utama bukan lagi tab bawah, melainkan
+**daftar obrolan** seperti Telegram.
 
 > **Catatan:** gambar di bawah ini adalah *preview* yang digambar dari kode
-> UI (`ChatScreen.kt`, `AccountsScreen.kt`, `MainActivity.kt`) — bukan
-> tangkapan layar perangkat. Aplikasi belum pernah dijalankan di HP/emulator
-> saat gambar ini dibuat, jadi warna dan susunan bisa sedikit berbeda dari
-> hasil akhir. Kalau sudah ada tangkapan layar asli, ganti file PNG di
-> `docs/screnshot/` dengan nama yang sama dan README ini langsung menampilkan
-> yang baru.
+> UI (`ChatListScreen.kt`, `ChatScreen.kt`, `GroupChatScreen.kt`,
+> `CreateGroupScreen.kt`) — bukan tangkapan layar perangkat. Aplikasi belum
+> pernah dijalankan di HP/emulator saat gambar ini dibuat, jadi warna dan
+> susunan bisa sedikit berbeda dari hasil akhir. Kalau sudah ada tangkapan
+> layar asli, ganti file PNG di `docs/screnshot/` dengan nama yang sama dan
+> README ini langsung menampilkan yang baru.
 
-## 1. Chat — percakapan dengan Muse
+## 1. Daftar obrolan — akun Muse + grup
 
-Bar akun aktif di atas (label + tanggal kedaluwarsa sesi), bubble pesan
-pengguna (ungu, kanan) dan jawaban Muse (abu-abu), lalu kolom input di bawah
-dengan tombol `+` (chat baru), kolom teks, dan tombol kirim.
+Satu baris per akun Muse: avatar lingkaran berisi huruf awal nama (warna
+deterministik per akun), nama di atas, dan **di bawah nama: sisa token +
+kedaluwarsa cookie** (`Sisa token: 99% • Exp 08 Des 21:40`). Di bawah daftar
+akun ada bagian **Grup Muse**. Ketuk baris/profil -> halaman chat akun itu.
+Tombol `+` di kanan bawah -> buat grup baru.
 
-![Chat](screnshot/01-chat.png)
+![Daftar obrolan](screnshot/01-chat-list.png)
 
-## 2. Chat — daftar thread
+## 2. Chat 1:1 — ketuk profil akun
 
-Saat belum ada thread yang dibuka: daftar thread tersimpan di Room, lengkap
-dengan tombol **Buka** dan hapus (✕) per thread. Ketik langsung di bawah untuk
-memulai chat baru.
+Bar atas menampilkan avatar + nama akun + sisa token / kedaluwarsa cookie.
+Bubble pengguna (biru, kanan) dan jawaban Muse (abu-abu), lalu kolom input
+di bawah.
 
-![Daftar thread](screnshot/02-threads.png)
+![Chat 1:1](screnshot/02-chat.png)
 
-## 3. Akun — daftar akun lokal
+## 3. Chat grup — balasan ber-avatar + nama
 
-Setiap akun tampil sebagai kartu: label + status **AKTIF**, status sesi
-(Sehat / Rusak / Belum dicek), tanggal kedaluwarsa, jumlah pemakaian, dan
-jumlah cookie tersimpan. Ada switch aktif/nonaktif, tombol **Pilih/Lepas**,
-**Tes sesi**, dan **Hapus**. Satu akun aktif dalam satu waktu.
+Tiap balasan Muse di grup menampilkan **avatar + nama akun pengirimnya** di
+atas bubble, persis seperti anggota grup di Telegram. Pesan sendiri rata
+kanan tanpa avatar. Saat satu anggota sedang menjawab, tampil
+`"<nama> sedang mengetik…"`.
 
-![Daftar akun](screnshot/03-accounts.png)
+![Chat grup](screnshot/03-group-chat.png)
 
-## 4. Akun — tambah akun (login di aplikasi)
+## 4. Buat grup — tambah anggota satu per satu
 
-Tombol **+ Tambah akun** membuka form ini: pilih **Login di aplikasi**
-(WebView `muse.ai`, cookie `hatch_sess` dibaca otomatis setelah login) atau
-**Tempel cookie**. Cookie hanya disimpan terenkripsi di HP dan dipakai ke
-`muse.ai` saja; sesi berlaku ~2 hari (`hatch_vml`).
+Beri nama grup, lalu centang akun Muse yang mau ikut (minimal 2). Pesan yang
+dikirim ke grup dijawab **bergiliran** oleh tiap anggota — karena
+`CookieManager` Android hanya bisa satu akun aktif dalam satu waktu, jawaban
+muncul berurutan, bukan bersamaan.
 
-![Tambah akun](screnshot/04-add-account.png)
+![Buat grup](screnshot/04-create-group.png)
+
+## Sisa token — dari mana?
+
+Sisa token dibaca dari panel Settings web muse.ai (General -> Usage, port
+dari `quota()` di muse2api/engine.py): persentase mingguan yang terpakai,
+sisa token tambahan, dan tanggal reset mingguan. Tombol **Token** di kartu
+akun (layar Kelola Akun) memperbarui angka itu lewat WebView. Kalau belum
+pernah dicek, tampil `Sisa token: —`.
 
 ## File gambar
 
 | File | Layar |
 | --- | --- |
-| `screnshot/01-chat.png` | Tab Chat — percakapan |
-| `screnshot/02-threads.png` | Tab Chat — daftar thread |
-| `screnshot/03-accounts.png` | Tab Akun — daftar akun |
-| `screnshot/04-add-account.png` | Tab Akun — tambah akun |
+| `screnshot/01-chat-list.png` | Daftar obrolan (akun + grup) |
+| `screnshot/02-chat.png` | Chat 1:1 dengan satu akun Muse |
+| `screnshot/03-group-chat.png` | Chat grup antar Muse |
+| `screnshot/04-create-group.png` | Buat grup, tambah anggota |
 
 Semua gambar berukuran 1080×1920 (PNG). Untuk menambah layar baru, simpan
 dengan nama `05-nama-layar.png` di folder yang sama dan tambahkan bagiannya
