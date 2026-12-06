@@ -7,19 +7,21 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!-- P2-4: backup aplikasi DIMATIKAN (android:allowBackup="false" di
+         bawah). Data sensitif aplikasi ini adalah cookie sesi di
+         EncryptedSharedPreferences ("museapp_local_accounts") dan riwayat
+         chat di database Room ("museapp.db") — keduanya akan ikut
+         ter-backup ke Google Drive lewat Auto Backup kalau allowBackup=true.
+         Selain itu restore tidak ada gunanya: kunci MasterKey
+         EncryptedSharedPreferences tinggal di AndroidKeyStore dan TIDAK
+         ikut pindah perangkat, jadi prefs terenkripsi hasil restore tidak
+         bisa didekripsi di perangkat baru. Akun harus login ulang dan
+         riwayat tidak bisa dipulihkan dari backup apa pun — jadi backup
+         dimatikan saja (fail-closed), daripada membocorkan data tanpa
+         manfaat. (Komentar ini harus di LUAR tag <application>: komentar
+         XML tidak boleh berada di dalam tag pembuka.) -->
     <application
         android:name=".MuseApp"
-        <!-- P2-4: backup aplikasi DIMATIKAN. Data sensitif aplikasi ini
-             adalah cookie sesi di EncryptedSharedPreferences
-             ("museapp_local_accounts") dan riwayat chat di database Room
-             ("museapp.db") — keduanya akan ikut ter-backup ke Google Drive
-             lewat Auto Backup kalau allowBackup=true. Selain itu restore
-             tidak ada gunanya: kunci MasterKey EncryptedSharedPreferences
-             tinggal di AndroidKeyStore dan TIDAK ikut pindah perangkat,
-             jadi prefs terenkripsi hasil restore tidak bisa didekripsi di
-             perangkat baru. Akun harus login ulang dan riwayat tidak bisa
-             dipulihkan dari backup apa pun — jadi backup dimatikan saja
-             (fail-closed), daripada membocorkan data tanpa manfaat. -->
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="MuseApp"
