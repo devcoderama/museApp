@@ -46,6 +46,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # gradlew harus executable — push snapshot lewat API kadang
+      # menyimpan file tanpa bit executable (CI gagal "Permission denied"),
+      # jadi paksa di sini sebelum langkah ./gradlew pertama.
+      - name: Make gradlew executable
+        run: chmod +x gradlew
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
