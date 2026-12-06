@@ -130,3 +130,43 @@ app/src/main/java/com/devcoderama/museapp/
   (`usesCleartextTraffic=false`).
 - Tidak ada kunci admin / API key yang perlu dijaga — tidak ada server.
 - Sesi kedaluwarsa ±2 hari — itu perilaku upstream, bukan bug aplikasi.
+- Backup aplikasi DIMATIKAN (`android:allowBackup="false"`, P2-4).
+  Data sensitif aplikasi adalah cookie sesi di EncryptedSharedPreferences
+  (`museapp_local_accounts`) dan riwayat chat di database Room
+  (`museapp.db`) — keduanya akan ikut ter-backup ke Google Drive lewat
+  Auto Backup kalau backup dibiarkan nyala. Restore-nya pun tidak ada
+  gunanya: MasterKey EncryptedSharedPreferences tinggal di AndroidKeyStore
+  dan TIDAK ikut pindah perangkat, jadi prefs terenkripsi hasil restore
+  tidak bisa didekripsi di perangkat baru. Akun harus login ulang dan
+  riwayat tidak bisa dipulihkan dari backup apa pun — jadi backup
+  dimatikan saja (fail-closed), daripada membocorkan data tanpa manfaat.
+- WebView dikeraskan (P2-4), di engine tersembunyi (`MuseWebEngine`) dan
+  di WebView login (`LoginWebViewScreen`):
+  - Cookie pihak ketiga diblokir (`setAcceptThirdPartyCookies(..., false)`).
+  - Navigasi frame utama HANYA ke `muse.ai` / subdomainnya
+    (`shouldOverrideUrlLoading` + `isForMainFrame`); link/redirect ke
+    domain lain diblokir dan dicatat. Subframe (iframe) dibiarkan supaya
+    halaman tidak rusak. Login muse.ai langsung di halaman itu sendiri
+    (tidak ada OAuth pihak ketiga di alur ini).
+  - Safe Browsing eksplisit nyala, akses `file://` dan `content://`
+    dimatikan, konten campuran tidak pernah diizinkan
+    (`MIXED_CONTENT_NEVER_ALLOW`), JS tidak boleh membuka window otomatis.
+- SQLCipher DIEVALUASI dan TIDAK diterapkan (P2-4). Alasan:
+  - Migrasi berisiko: pengguna lama punya `museapp.db` plaintext (Room
+    v5). Enkripsi butuh migrasi ekspor satu kali (ATTACH + sqlcipher_export)
+    yang belum teruji di codebase ini dan tidak bisa dites di VM (tanpa
+    SDK/emulator/perangkat) — gagal migrasi bisa merusak/menghapus riwayat.
+  - Manajemen kunci: passphrase DB harus disimpan aman (tempat alaminya
+    EncryptedSharedPreferences yang sama); hilang = data hilang total
+    tanpa pemulihan.
+  - Biaya: library native SQLCipher menambah ukuran APK per ABI, plus
+    wiring SupportFactory + proguard keeps.
+  - Data paling sensitif (cookie sesi) SUDAH terenkripsi saat diam lewat
+    EncryptedSharedPreferences + AndroidKeyStore. Riwayat chat di DB
+    kini terlindung oleh: backup dimatikan (vektor eksfiltrasi cloud
+    tertutup), sandbox aplikasi Android, dan enkripsi perangkat
+    (file-based encryption) — tingkat perlindungan yang sama seperti
+    kebanyakan aplikasi.
+  - Jalur ke depan: kalau enkripsi DB tetap diinginkan, kerjakan sebagai
+    perubahan tersendiri yang dites (SQLCipher + migrasi ekspor + tes di
+    perangkat + rencana rollback), bukan dibundel dengan perbaikan lain.

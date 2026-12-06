@@ -9,6 +9,7 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -214,6 +215,16 @@ fun LoginWebViewScreen(
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.setSupportMultipleWindows(true)
+                        // P2-4 — pengerasan WebView login (sama seperti
+                        // engine tersembunyi): Safe Browsing nyala, akses
+                        // file:// dan content:// mati (login hanya memuat
+                        // https://muse.ai), konten campuran tidak pernah
+                        // diizinkan, JS tidak boleh membuka window otomatis.
+                        settings.safeBrowsingEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        settings.javaScriptCanOpenWindowsAutomatically = false
                         // User-Agent Chrome Android biasa (tanpa penanda
                         // WebView): supaya muse.ai menampilkan halaman
                         // login normal, bukan interstitial "buka di
@@ -221,7 +232,12 @@ fun LoginWebViewScreen(
                         // Muse yang sudah terinstal.
                         settings.userAgentString = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
                         CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        // P2-4: cookie pihak ketiga DIBLOKIR di WebView
+                        // login. Dulu true. Login muse.ai langsung di
+                        // halaman itu sendiri (tidak ada OAuth pihak ketiga
+                        // di alur ini — tidak ada referensi IdP di kode /
+                        // docs), jadi tidak butuh cookie lintas domain.
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                         // P0-6: JANGAN hapus cookie di sini. Cookie muse.ai
                         // sudah dibersihkan sekali di LaunchedEffect di
                         // atas, sebelum WebView dibuat — dan hanya cookie
@@ -256,16 +272,29 @@ fun LoginWebViewScreen(
                         }
                         webViewClient = object : WebViewClient() {
                             // Semua navigasi http(s) tetap di WebView ini.
+                            // P2-4: tapi HANYA ke muse.ai (host itu sendiri
+                            // atau subdomainnya) untuk frame utama — link
+                            // ke domain lain diblokir, bukan dimuat. Subframe
+                            // (iframe) dibiarkan supaya halaman login tidak
+                            // rusak; cookie pihak ketiga sudah diblokir di
+                            // atas. Login muse.ai langsung di halaman itu
+                            // (tidak ada OAuth pihak ketiga di alur ini).
                             // Link intent:// atau skema aplikasi (muse://,
                             // market://) yang biasanya membuka aplikasi
                             // Muse terinstal DITELAN: kalau ada fallback
-                            // https-nya, fallback itu yang dimuat di WebView.
+                            // https-nya KE muse.ai, fallback itu yang dimuat
+                            // di WebView.
                             override fun shouldOverrideUrlLoading(
                                 view: WebView,
                                 request: WebResourceRequest,
                             ): Boolean {
                                 val url = request.url.toString()
                                 if (url.startsWith("http://") || url.startsWith("https://")) {
+                                    if (request.isForMainFrame) {
+                                        val host = request.url.host.orEmpty()
+                                        val isMuseAi = host == "muse.ai" || host.endsWith(".muse.ai")
+                                        if (!isMuseAi) return true // blokir, jangan muat
+                                    }
                                     return false
                                 }
                                 if (url.startsWith("intent://")) {
@@ -282,7 +311,10 @@ fun LoginWebViewScreen(
                                             java.net.URLDecoder.decode(encoded, "UTF-8")
                                         }.getOrNull()
                                         if (fallback != null && (fallback.startsWith("http://") || fallback.startsWith("https://"))) {
-                                            view.loadUrl(fallback)
+                                            val fallbackHost = runCatching { android.net.Uri.parse(fallback).host }.getOrNull().orEmpty()
+                                            if (fallbackHost == "muse.ai" || fallbackHost.endsWith(".muse.ai")) {
+                                                view.loadUrl(fallback)
+                                            }
                                         }
                                     }
                                     return true

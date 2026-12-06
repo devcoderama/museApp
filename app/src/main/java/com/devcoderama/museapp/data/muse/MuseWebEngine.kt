@@ -8,6 +8,8 @@ import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
@@ -122,8 +124,42 @@ class MuseWebEngine(context: Context) {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
+        // P2-4 — pengerasan WebView tersembunyi (hanya memuat muse.ai):
+        // - Safe Browsing eksplisit nyala (default WebView memang nyala,
+        //   tapi jangan bergantung pada default diam-diam).
+        // - Akses file:// dan content:// dimatikan: engine tidak pernah
+        //   memuat URL lokal. (File chooser lampiran tidak terpengaruh —
+        //   Uri diserahkan lewat callback onShowFileChooser, bukan lewat
+        //   navigasi file://.)
+        // - Konten campuran (http di halaman https) tidak pernah diizinkan.
+        // - JS tidak boleh membuka window baru otomatis.
+        settings.safeBrowsingEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.javaScriptCanOpenWindowsAutomatically = false
         // Biarkan User-Agent bawaan WebView (Chrome Mobile) — muse.ai mengenalinya.
-        webViewClient = WebViewClient()
+        // P2-4 — navigasi frame utama HANYA ke muse.ai (host itu sendiri
+        // atau subdomainnya). Link/redirect ke domain lain diblokir dan
+        // dicatat, bukan dimuat. Subframe (iframe) dibiarkan supaya halaman
+        // tidak rusak; cookie pihak ketiga sudah diblokir di bawah, jadi
+        // iframe tidak bisa membaca/menulis cookie lintas domain.
+        // loadUrl() langsung dari kode (loadThreadNew/openExistingThread)
+        // tidak lewat sini — hanya navigasi yang dipicu halaman/user.
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!request.isForMainFrame) return false
+                val url = request.url
+                val host = url.host.orEmpty()
+                val isMuseAi = (url.scheme == "http" || url.scheme == "https") &&
+                    (host == "muse.ai" || host.endsWith(".muse.ai"))
+                if (!isMuseAi) {
+                    Log.w("MuseWebEngine", "Navigasi di luar muse.ai diblokir: $url")
+                    return true
+                }
+                return false
+            }
+        }
         // Jembatan lampiran (v0.4): saat halaman web membuka file picker
         // (karena attachFile() mengklik tombol lampiran composer), serahkan
         // Uri file yang dipilih user di aplikasi — tanpa membuka picker sistem.
@@ -188,7 +224,11 @@ class MuseWebEngine(context: Context) {
 
     private val cookieManager: CookieManager = CookieManager.getInstance().apply {
         setAcceptCookie(true)
-        setAcceptThirdPartyCookies(webView, true)
+        // P2-4: cookie pihak ketiga DIBLOKIR di WebView tersembunyi.
+        // Dulu true — tracker/iklan di iframe halaman muse.ai bisa
+        // membaca/menulis cookie lintas domain. Halaman chat itu sendiri
+        // adalah first-party muse.ai, jadi login/chat tidak butuh ini.
+        setAcceptThirdPartyCookies(webView, false)
     }
 
     // ---------- Cookies (CookieManager mengembalikan cookie HttpOnly juga) ----------
