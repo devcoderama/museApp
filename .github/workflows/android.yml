@@ -65,17 +65,18 @@ jobs:
       # untuk pull request — hanya push ke main.
       - name: Rename APK with version
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: cp app/build/outputs/apk/debug/app-debug.apk "museApp-$VERSION_NAME-debug.apk"
+        run: cp app/build/outputs/apk/debug/app-debug.apk "museApp-$VERSION_NAME.apk"
       - name: Create GitHub Release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION_NAME }}
-          name: museApp ${{ env.VERSION_NAME }} — UI ala Telegram
+          name: museApp ${{ env.VERSION_NAME }} — UI kaca
           body: |
-            APK debug museApp ${{ env.VERSION_NAME }} — UI ala Telegram, grup chat antar Muse,
-            sisa token + kedaluwarsa cookie di daftar obrolan.
+            APK museApp ${{ env.VERSION_NAME }} — UI kaca transparan, grup chat antar Muse,
+            kirim foto/video/file di chat & grup, sisa token + kedaluwarsa cookie
+            di daftar obrolan.
 
             Dibuat otomatis dari commit ${{ github.sha }} di branch main.
             Unduh APK-nya, instal di HP, lalu login muse.ai di dalam aplikasi.
-          files: museApp-${{ env.VERSION_NAME }}-debug.apk
+          files: museApp-${{ env.VERSION_NAME }}.apk
