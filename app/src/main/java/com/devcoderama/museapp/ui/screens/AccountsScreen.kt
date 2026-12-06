@@ -81,6 +81,7 @@ private fun AccountCard(acc: LocalMuseAccount, selected: Boolean, vm: AccountsVi
         Column(modifier = Modifier.padding(12.dp)) {
             Text("${acc.label} ${if (selected) "• AKTIF" else ""}")
             Text("Status: $status • Kedaluwarsa: $exp${if (acc.isExpired) " — KEDALUWARSA" else ""}")
+            Text(acc.quota?.summary ?: "Sisa token: — (ketuk “Token” untuk membaca dari panel Settings muse.ai)")
             Text("Dipakai ${acc.useCount}x • cookie tersimpan: ${acc.cookies.size}")
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Switch(checked = acc.enabled, onCheckedChange = { vm.setEnabled(acc, it) })
@@ -91,6 +92,7 @@ private fun AccountCard(acc: LocalMuseAccount, selected: Boolean, vm: AccountsVi
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { vm.test(acc) }) { Text("Tes sesi") }
+                OutlinedButton(onClick = { vm.refreshQuota(acc) }) { Text("Token") }
                 OutlinedButton(onClick = { vm.delete(acc) }) { Text("Hapus") }
             }
         }
