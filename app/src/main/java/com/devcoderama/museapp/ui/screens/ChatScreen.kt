@@ -16,12 +16,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -114,7 +112,6 @@ fun ChatScreen(
     var showAttachPicker by remember { mutableStateOf(false) }
     val s = S
     val listState = rememberLazyListState()
-    val imeVisible = WindowInsets.isImeVisible
     val scope = rememberCoroutineScope()
     // Jumlah item di LazyColumn pesan: pesan Room + 1 item bubble streaming
     // (saat ada) + 1 item spinner (saat generating tapi belum ada streaming).
@@ -340,12 +337,19 @@ fun ChatScreen(
                 }
             }
             // Kolom input kaca — naik saat keyboard muncul, di atas nav bar saat tidak.
+            // Padding TANPA syarat: imePadding() = 0 saat keyboard tertutup
+            // dan = tinggi keyboard saat terbuka; navigationBarsPadding()
+            // menutupi nav bar saat keyboard tertutup. Pola lama
+            // (if (imeVisible) ...) rapuh: isImeVisible bisa tetap false
+            // padahal keyboard sudah tampil, sehingga kolom input tertinggal
+            // di balik keyboard (bug 2026-12-07).
             GlassPanel(
                 corner = 0.dp,
                 strong = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (imeVisible) Modifier.imePadding() else Modifier.navigationBarsPadding()),
+                    .navigationBarsPadding()
+                    .imePadding(),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(8.dp),

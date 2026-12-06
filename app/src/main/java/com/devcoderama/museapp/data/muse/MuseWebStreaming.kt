@@ -165,13 +165,27 @@ internal class MuseWebStreaming(private val engine: MuseWebEngine) {
      * web aktual dan baca bubble terakhir dari riwayat. Mengembalikan teks
      * jawaban kalau ketemu dan BUKAN bubble lama sebelum kirim; null kalau
      * tidak ada / bukan jawaban baru / tidak sedang di thread web.
+     *
+     * Lenis (revisi 2026-12-07, setelah timeout tetap terjadi di v0.3.117):
+     * - Reload TIDAK lagi menunggu waitReady(): di data lambat, halaman
+     *   thread yang berat bisa gagal lolos cek waitReady (textarea /
+     *   hydrate) sampai 60 dtk padahal riwayat bubble sudah ter-render —
+     *   cek itu dulu yang membunuh pemulihan sebelum sempat polling.
+     *   Pemulihan kini membaca bubble langsung lewat polling sampai 30 dtk.
+     * - Kalau ID thread web belum diketahui (URL masih /thread/new karena
+     *   navigasi SPA telat/stall), jangan langsung menyerah — polling
+     *   halaman saat ini, siapa tahu navigasi + jawaban muncul belakangan.
      */
     private suspend fun tryRecoverFirstAnswer(baseCount: Int, baseText: String): String? {
         currentCoroutineContext().ensureActive()
-        val webId = engine.currentWebThreadId() ?: return null
-        Log.d(TAG, "streamChat: coba pulihkan jawaban dari thread web $webId")
-        if (!engine.reloadCurrentThread()) return null
-        val deadline = System.currentTimeMillis() + 15_000
+        val webId = engine.currentWebThreadId()
+        if (webId != null) {
+            Log.d(TAG, "streamChat: coba pulihkan jawaban dari thread web $webId")
+            engine.reloadCurrentThread(waitReady = false)
+        } else {
+            Log.d(TAG, "streamChat: coba pulihkan jawaban (thread web belum diketahui, polling halaman saat ini)")
+        }
+        val deadline = System.currentTimeMillis() + 30_000
         while (System.currentTimeMillis() < deadline) {
             currentCoroutineContext().ensureActive()
             val (cnt, txt, _) = pollChat()

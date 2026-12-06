@@ -95,6 +95,12 @@ enum class StreamPhase {
 class MuseWebEngine(context: Context) {
 
     val webView: WebView = WebView(context.applicationContext).apply {
+        // Latar transparan: WebView ini tersembunyi (1dp), tapi kalau ia
+        // sempat ter-gambar (mis. saat re-attach / reload) latar putih
+        // bawaannya akan menutupi tema kaca gelap dengan layar putih
+        // (bug 2026-12-07: halaman chat kadang blank putih saat dibuka).
+        // Transparan membuat yang terlihat tetap latar gelap aplikasi.
+        setBackgroundColor(android.graphics.Color.TRANSPARENT)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
@@ -415,14 +421,21 @@ class MuseWebEngine(context: Context) {
      * mengambil riwayat lengkap lewat HTTP dan bubble jawaban muncul.
      * Mengembalikan false kalau tidak sedang di thread web (/thread/new
      * atau belum ada halaman).
+     *
+     * @param waitReady kalau true (default), tunggu halaman siap seperti
+     * biasa. Kalau false, langsung kembali true setelah loadUrl — dipakai
+     * pemulihan jawaban: di data lambat, halaman thread yang berat bisa
+     * gagal lolos cek waitReady (textarea/hydrate) sampai 60 dtk padahal
+     * riwayat bubble sudah ter-render; pemulihan lalu membaca bubble
+     * langsung lewat polling, bukan menunggu cek itu.
      */
-    suspend fun reloadCurrentThread(): Boolean {
+    suspend fun reloadCurrentThread(waitReady: Boolean = true): Boolean {
         val url = withContext(Dispatchers.Main) { webView.url } ?: return false
         val id = parseWebThreadId(url) ?: return false
         withContext(Dispatchers.Main) {
             webView.loadUrl("https://muse.ai/thread/$id")
         }
-        return waitReady()
+        return if (waitReady) waitReady() else true
     }
 
     fun loadHome() {
