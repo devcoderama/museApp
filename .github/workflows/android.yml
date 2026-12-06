@@ -3,6 +3,13 @@ name: Android CI
 # Catatan: repo ini belum menyertakan gradle-wrapper.jar, jadi CI memakai
 # Gradle yang diinstal runner (bukan ./gradlew). Kalau nanti wrapper
 # ditambahkan dari Android Studio, ganti langkah build ke ./gradlew.
+#
+# Jangan pakai android-actions/setup-android@v3: action itu menjalankan
+# `sdkmanager tools`, dan paket SDK lawas `tools` sudah tidak ada lagi di
+# repositori Google, jadi step-nya selalu gagal (exit 1) sebelum build
+# sempat jalan. Runner ubuntu-latest sudah membawa Android SDK bawaan
+# (ANDROID_HOME + cmdline-tools/latest), jadi komponen yang dibutuhkan
+# diinstal langsung lewat sdkmanager dengan nama paket yang valid.
 on:
   push:
     branches: [main, master]
@@ -17,7 +24,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      - name: Set up Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: "8.7"
