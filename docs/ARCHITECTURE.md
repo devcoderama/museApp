@@ -1,0 +1,102 @@
+# Arsitektur museApp — mode lokal (tanpa server)
+
+## Ringkasan satu kalimat
+
+Semua jalan di HP: cookie akun tersimpan terenkripsi di HP, sesi dicek
+lewat `GET /api/session`, dan chat dijalankan oleh WebView tersembunyi yang
+mengotomasi halaman `muse.ai` — porting `muse2api/engine.py` ke Android.
+
+```
+HP (museApp, Kotlin/Compose) ──▶ https://muse.ai
+  ├─ OkHttp:  GET  /api/session, POST /api/hatch/vm/wake
+  └─ WebView: https://muse.ai/thread/new  (isi textarea, klik Send, polling bubble)
+```
+
+Tidak ada server, tidak ada `MUSE2API_KEY`, tidak ada Retrofit/SSE ke
+muse2api. Repo `muse2api` di sini hanya dipakai sebagai **referensi cara
+kerja** (selector DOM + alur sesi), bukan sebagai dependensi runtime.
+
+## Kenapa WebView, bukan REST?
+
+`muse2api` tidak menemukan endpoint chat REST. Yang ia lakukan di
+`engine.py`:
+
+1. `renew_session_http()` — `GET /api/session` + `POST /api/hatch/vm/wake`
+   (ini satu-satunya bagian yang berupa HTTP biasa — dan ini yang dipakai
+   `MuseSessionApi.kt`).
+2. `ensure_page()` — suntik cookie → buka `https://muse.ai/thread/new` →
+   tunggu `textarea` + hydration + hilang `Connecting...`.
+3. `_send()` — isi textarea lewat React prototype setter + event
+   `input`/`change`, lalu klik tombol Send.
+4. `chat_stream()` — polling 60ms bubble terakhir
+   (`div[class*="hatch-chat-groupable-bubble"]` +
+   `hatch-agent-bubble-bg`), emit delta teks.
+
+`MuseWebEngine.kt` memindahkan langkah 2–4 ke WebView Android, dengan
+selector dan logika yang sama. Kalau muse.ai mengubah UI-nya, yang perlu
+diubah hanya file itu.
+
+## Multi-akun lokal
+
+1. **Penyimpanan:** `LocalAccountStore` — daftar akun sebagai JSON di
+   `EncryptedSharedPreferences` (AES256-GCM). Satu akun = `{id, label,
+   cookies, expires, enabled, ok, note}`. Cookie tidak pernah ditulis ke
+   Room, log, atau file biasa.
+2. **Login akun baru:**
+   - *Utama:* WebView login di tab Akun → `CookieManager.getCookie()`
+     mengembalikan cookie HttpOnly juga (beda dengan `document.cookie`) →
+     simpan lewat `addFromCookies()`. Sebelum login, cookie lama dihapus
+     supaya bisa login akun lain.
+   - *Cadangan:* tempel teks `hatch_sess=...; hatch_vml=...` / JSON,
+     atau batch satu akun per baris (`label | cookie...`).
+3. **Ganti akun:** `MuseChatRepository.switchTo()` — renew sesi dulu
+   (max 1x/10 menit per akun), lalu `MuseWebEngine.setAccountCookies()`
+   (hapus cookie muse.ai → set cookie akun baru → `CookieManager.flush()`),
+   load `/thread/new`, tunggu ready. Hanya satu akun aktif karena
+   `CookieManager` global per aplikasi.
+4. **Tes akun:** `MuseChatRepository.testAccount()` → `MuseSessionApi`
+   (`/api/session` + wake VM). Cookie hasil rotasi (`Set-Cookie`) selalu
+   disimpan kembali — nilai lama bisa dicabut upstream.
+5. **Masa hidup:** mengikuti `hatch_vml` (±2 hari). `expiresAtMillis`
+   memakai expiry `hatch_vml` bila ada, kalau tidak perkirakan import + 2 hari.
+
+## Chat
+
+- Satu giliran = satu prompt baru ke thread web yang sedang terbuka.
+  Riwayat multi-turn **tidak** dikirim ulang sebagai JSON — thread web
+  muse.ai sendiri yang menyimpan riwayat. Aplikasi hanya menyimpan salinan
+  pesan ke Room (untuk dibaca offline / daftar thread).
+- Thread baru (tombol `+`): `repo.newThread()` → navigasi ke `/thread/new`.
+  Thread lama di daftar aplikasi hanya membuka salinan Room-nya; melanjutkan
+  percakapan web yang lama dari thread itu belum didukung (thread web selalu
+  dimulai baru saat ganti thread lokal — dicatat sebagai keterbatasan).
+- Streaming: `MuseWebEngine.streamChat()` — polling 60ms, emit delta,
+  selesai kalau tombol Stop hilang + teks stabil 3x polling, atau timeout
+  300 dtk / 40 dtk tanpa token pertama. Error `Still sending` /
+  `Connecting...` >14 dtk dilaporkan sebagai timeout VM.
+
+## Komponen aplikasi
+
+```
+app/src/main/java/com/devcoderama/museapp/
+  MuseApp.kt                 Application + container manual (tanpa Hilt)
+  MainActivity.kt            NavHost: Chat / Akun
+  data/
+    local/LocalDb.kt         Room: thread + pesan chat lokal
+    local/LocalAccountStore.kt  akun + cookie terenkripsi + parseCookieText
+    muse/MuseSessionApi.kt   GET /api/session + POST /api/hatch/vm/wake
+    muse/MuseWebEngine.kt    WebView tersembunyi: kirim + polling chat
+    muse/MuseChatRepository.kt  orkestrasi akun + sesi + engine
+  ui/
+    ChatViewModel.kt         kirim chat, streaming, simpan ke Room
+    AccountsViewModel.kt     CRUD akun lokal + tes sesi
+    screens/ChatScreen.kt    daftar thread, bubble chat, input + host WebView 1dp
+    screens/AccountsScreen.kt daftar akun + login WebView + tempel cookie
+```
+
+## Keamanan
+
+- Cookie hanya ke `https://muse.ai`, tidak ada host lain. Cleartext dimatikan
+  (`usesCleartextTraffic=false`).
+- Tidak ada kunci admin / API key yang perlu dijaga — tidak ada server.
+- Sesi kedaluwarsa ±2 hari — itu perilaku upstream, bukan bug aplikasi.
