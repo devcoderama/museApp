@@ -14,6 +14,13 @@
 -keep @kotlinx.serialization.Serializable class **
 -keepclassmembers @kotlinx.serialization.Serializable class ** { *** Companion; }
 -keepclassmembers class kotlinx.serialization.json.** { *; }
+# Tink (lewat androidx.security:security-crypto, EncryptedSharedPreferences)
+# mereferensikan 4 anotasi error-prone yang tidak ada di classpath
+# (CanIgnoreReturnValue, CheckReturnValue, Immutable, RestrictedApi).
+# Itu hanya anotasi (CLASS retention) — tidak dibutuhkan saat runtime —
+# jadi cukup -dontwarn, sesuai saran R8 sendiri. Tanpa ini,
+# :app:minifyReleaseWithR8 gagal dengan "Missing classes detected".
+-dontwarn com.google.errorprone.annotations.**
 # WebView: antarmuka JavaScript (kalau ada @JavascriptInterface) dan
 # kelas yang dipanggil dari JS harus utuh.
 -keepclassmembers class * {
