@@ -1,6 +1,7 @@
 package com.devcoderama.museapp
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -153,11 +155,22 @@ private fun MainNav(chatVm: ChatViewModel, accountsVm: AccountsViewModel, app: M
             )
         }
         composable("create_group") {
+            val context = LocalContext.current
             CreateGroupScreen(
                 accountsVm = accountsVm,
                 onCreate = { title, memberIds ->
-                    chatVm.createGroup(title, memberIds)
-                    nav.popBackStack()
+                    // P2-3: createGroup() mengembalikan false kalau validasi
+                    // gagal (kurang dari 2 anggota) — jangan navigasi pergi,
+                    // tampilkan pesannya supaya user tahu kenapa grup tidak dibuat.
+                    if (chatVm.createGroup(title, memberIds)) {
+                        nav.popBackStack()
+                    } else {
+                        Toast.makeText(
+                            context,
+                            chatVm.error.value ?: "Grup butuh minimal 2 anggota.",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                 },
                 onCancel = { nav.popBackStack() },
             )

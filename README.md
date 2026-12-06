@@ -28,9 +28,12 @@ pindah dari server ke HP.
   bawah nama: **sisa token + kedaluwarsa cookie**. Ketuk profil/baris untuk
   membuka chat akun itu.
 - **Grup chat antar Muse**: buat grup, tambah anggota satu per satu
-  (minimal 2 akun). Pesan ke grup dijawab bergiliran oleh tiap anggota;
+  (minimal 2 akun — divalidasi di ViewModel, bukan cuma di tombol).
+  Pesan ke grup dijawab bergiliran oleh tiap anggota;
   tiap balasan menampilkan **avatar + nama akun** pengirimnya di atas
-  bubble, seperti anggota grup di Telegram.
+  bubble, seperti anggota grup di Telegram. Anggota grup bisa
+  ditambah/dihapus dari layar chat grup (ikon orang di bar atas), grup
+  selalu menyisakan minimal 2 anggota.
 - **Sisa token dari panel Settings**: kuota mingguan dibaca dari panel
   Settings web muse.ai (General -> Usage, port `quota()` di
   muse2api/engine.py) — tombol **Token** di kartu akun memperbaruinya.

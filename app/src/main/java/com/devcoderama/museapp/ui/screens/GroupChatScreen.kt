@@ -2,6 +2,7 @@
 
 package com.devcoderama.museapp.ui.screens
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 
 import android.net.Uri
 import android.widget.Toast
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
@@ -30,9 +32,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,6 +92,8 @@ fun GroupChatScreen(
     var input by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<Attachment?>(null) }
     var showAttachPicker by remember { mutableStateOf(false) }
+    // P2-3: dialog kelola anggota grup (tambah/hapus akun anggota).
+    var showManageMembers by remember { mutableStateOf(false) }
     val s = S
     val listState = rememberLazyListState()
     val imeVisible = WindowInsets.isImeVisible
@@ -145,6 +151,12 @@ fun GroupChatScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = GlassColors.textSecondary,
                         )
+                    }
+                    // P2-3: kelola anggota grup (tambah/hapus akun).
+                    if (group != null) {
+                        IconButton(onClick = { showManageMembers = true }) {
+                            Icon(Icons.Default.People, contentDescription = s["manage_members"])
+                        }
                     }
                 }
             }
@@ -255,6 +267,64 @@ fun GroupChatScreen(
                     showAttachPicker = false
                     fileLauncher.launch("*/*")
                 }) { Text(s["file"]) }
+            },
+        )
+    }
+
+    // P2-3: kelola anggota grup — tambah/hapus akun anggota. Sebelumnya
+    // addMember/removeMember di ChatViewModel mati (tidak ada pemanggil);
+    // dialog ini yang memakainya, jadi grup bisa diperbaiki setelah dibuat
+    // (mis. akun anggotanya di-disable) tanpa harus hapus dan buat ulang.
+    // Daftar akun mengikuti daftar di CreateGroupScreen (hanya yang aktif).
+    if (showManageMembers && group != null) {
+        val currentGroup = group
+        AlertDialog(
+            onDismissRequest = { showManageMembers = false },
+            title = { Text(s["manage_members_title"]) },
+            text = {
+                Column {
+                    Text(
+                        s["manage_members_min_note"],
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GlassColors.textSecondary,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                        items(accounts.filter { it.enabled }, key = { it.id }) { acc ->
+                            val isMember = acc.id in currentGroup.memberIds
+                            // Jangan biarkan grup tersisa kurang dari 2 anggota.
+                            val canRemove = currentGroup.memberIds.size > 2
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (isMember) {
+                                            if (canRemove) chatVm.removeMember(currentGroup, acc.id)
+                                        } else {
+                                            chatVm.addMember(currentGroup, acc.id)
+                                        }
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = isMember,
+                                    onCheckedChange = {
+                                        if (it) chatVm.addMember(currentGroup, acc.id)
+                                        else if (canRemove) chatVm.removeMember(currentGroup, acc.id)
+                                    },
+                                    enabled = !isMember || canRemove,
+                                )
+                                Avatar(label = acc.label, colorIndex = acc.avatarColorIndex, size = 36.dp)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(acc.label, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showManageMembers = false }) { Text(s["accounts_close_msg"]) }
             },
         )
     }

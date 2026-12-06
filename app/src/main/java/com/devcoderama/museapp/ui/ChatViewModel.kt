@@ -105,28 +105,67 @@ class ChatViewModel(
 
     suspend fun groupMessageCount(groupId: String): Int = db.chatDao().groupMessageCount(groupId)
 
-    fun createGroup(title: String, memberIds: List<String>) {
-        if (memberIds.isEmpty()) return
+    /**
+     * P2-3: validasi pembuatan grup di ViewModel (bukan cuma di UI — tombol
+     * di CreateGroupScreen memang sudah nonaktif kalau < 2 anggota, tapi
+     * ViewModel tidak boleh percaya begitu saja pada pemanggilnya).
+     * Grup butuh minimal 2 anggota yang valid (ada di daftar akun, tanpa
+     * duplikat). Gagal -> _error berisi pesan yang jelas, grup tidak dibuat,
+     * dan kembalikan false supaya pemanggil (MainActivity) tidak navigasi
+     * pergi sebelum user sempat membaca pesannya.
+     */
+    fun createGroup(title: String, memberIds: List<String>): Boolean {
+        val validIds = memberIds.distinct().filter { id ->
+            store.accounts.value.any { it.id == id }
+        }
+        if (validIds.size < 2) {
+            _error.value = "Grup butuh minimal 2 anggota — pilih minimal 2 akun Muse."
+            return false
+        }
+        _error.value = null
         viewModelScope.launch {
             val group = GroupEntity(
-                title = title.ifBlank { memberIds.mapNotNull { id -> store.accounts.value.firstOrNull { it.id == id }?.label }.joinToString(", ") },
-                memberIdsJson = Json.encodeToString(memberIds),
+                title = title.ifBlank { validIds.mapNotNull { id -> store.accounts.value.firstOrNull { it.id == id }?.label }.joinToString(", ") },
+                memberIdsJson = Json.encodeToString(validIds),
             )
             db.chatDao().insertGroup(group)
             _currentGroupId.value = group.id
         }
+        return true
     }
 
+    /**
+     * P2-3: tambah anggota — dipakai dialog "Kelola anggota" di
+     * GroupChatScreen (sebelumnya fungsi ini mati: tidak ada pemanggil).
+     * Akun harus ada dan aktif; kalau sudah jadi anggota, tidak diapa-apakan.
+     */
     fun addMember(group: GroupEntity, accountId: String) {
+        val account = store.accounts.value.firstOrNull { it.id == accountId }
+        if (account == null || !account.enabled) {
+            _error.value = "Akun tidak ditemukan atau nonaktif — tidak bisa ditambahkan ke grup."
+            return
+        }
+        if (accountId in group.memberIds) return
         viewModelScope.launch {
             val ids = (group.memberIds + accountId).distinct()
             db.chatDao().updateGroup(group.copy(memberIdsJson = Json.encodeToString(ids)))
         }
     }
 
+    /**
+     * P2-3: hapus anggota — dipakai dialog "Kelola anggota" di
+     * GroupChatScreen (sebelumnya fungsi ini mati). Grup harus menyisakan
+     * minimal 2 anggota; penghapusan yang melanggar itu ditolak dengan
+     * pesan yang jelas dan grup tidak diubah.
+     */
     fun removeMember(group: GroupEntity, accountId: String) {
+        if (accountId !in group.memberIds) return
+        val ids = group.memberIds - accountId
+        if (ids.size < 2) {
+            _error.value = "Grup harus punya minimal 2 anggota — anggota ini tidak bisa dihapus."
+            return
+        }
         viewModelScope.launch {
-            val ids = group.memberIds - accountId
             db.chatDao().updateGroup(group.copy(memberIdsJson = Json.encodeToString(ids)))
         }
     }

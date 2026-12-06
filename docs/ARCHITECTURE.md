@@ -104,6 +104,15 @@ diubah hanya file itu.
   streaming (IDLE / WAITING_FIRST / STREAMING / DONE / TIMEOUT) tersedia
   di `MuseWebEngine.streamPhase` dan dicatat ke log. Error `Still sending` /
   `Connecting...` >14 dtk dilaporkan sebagai timeout VM.
+- Grup (P2-3): `ChatViewModel.createGroup()` memvalidasi di ViewModel —
+  minimal 2 anggota yang valid (ada di daftar akun, tanpa duplikat);
+  kalau kurang, `_error` berisi pesan yang jelas dan grup tidak dibuat
+  (MainActivity tidak navigasi pergi, pesannya tampil sebagai Toast).
+  Anggota grup bisa dikelola setelah grup dibuat lewat dialog "Kelola
+  anggota" di `GroupChatScreen` (`addMember`/`removeMember` di
+  ChatViewModel + `updateGroup` di DAO) — hapus anggota ditolak kalau
+  grup akan tersisa kurang dari 2 anggota, dan hanya akun aktif yang
+  bisa ditambahkan.
 
 ## Komponen aplikasi
 
