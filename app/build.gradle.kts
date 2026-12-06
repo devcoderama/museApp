@@ -14,8 +14,11 @@ android {
         applicationId = "com.devcoderama.museapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        // Versi otomatis dari CI: gradle -PversionCode=.. -PversionName=..
+        // (CI menghitungnya dari jumlah commit). Build lokal tanpa
+        // properti itu memakai nilai default di bawah.
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 3
+        versionName = (project.findProperty("versionName") as String?) ?: "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
