@@ -82,6 +82,20 @@ class AccountsViewModel(
 
     fun delete(account: LocalMuseAccount) = store.delete(account.id)
 
+    /** Perbarui sisa token akun dari panel Settings web muse.ai (butuh tab Chat / engine WebView). */
+    fun refreshQuota(account: LocalMuseAccount) {
+        viewModelScope.launch {
+            _loading.value = true
+            runCatching { repo.refreshQuota(account, force = true) }
+                .onSuccess { quota ->
+                    _message.value = if (quota != null) "✅ ${account.label}: ${quota.summary}"
+                    else "❌ ${account.label}: panel kuota tidak terbaca — coba lagi nanti."
+                }
+                .onFailure { _message.value = it.message }
+            _loading.value = false
+        }
+    }
+
     /** Tes via GET /api/session langsung ke muse.ai (tanpa WebView). */
     fun test(account: LocalMuseAccount) {
         viewModelScope.launch {
