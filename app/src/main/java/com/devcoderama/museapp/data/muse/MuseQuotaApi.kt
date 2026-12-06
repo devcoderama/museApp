@@ -4,11 +4,16 @@ import com.devcoderama.museapp.data.local.AccountQuota
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpCookie
 import java.text.SimpleDateFormat
@@ -45,6 +50,9 @@ data class QuotaApiResult(
  * ```
  * Mengembalikan null kalau tidak ada baris yang berisi objek "subscription".
  * Fungsi murni (tanpa jaringan) supaya bisa diuji unit tanpa HP/server.
+ * Sengaja memakai kotlinx-serialization (bukan org.json): org.json adalah
+ * stub framework Android yang melempar RuntimeException("Stub!") di unit
+ * test JVM — 5 dari 6 tes pertama gagal karenanya (run CI #47705008910).
  */
 fun parseQuotaFlight(body: String): AccountQuota? {
     if (body.isBlank()) return null
@@ -54,36 +62,37 @@ fun parseQuotaFlight(body: String): AccountQuota? {
         // Buang prefix nomor baris Flight ("0:", "1:", ...).
         val jsonText = line.substringAfter(':', missingDelimiterValue = "").trim()
             .ifEmpty { line }
-        val obj = runCatching { JSONObject(jsonText) }.getOrNull() ?: continue
-        val sub = obj.optJSONObject("subscription") ?: continue
+        val element = runCatching { Json.parseToJsonElement(jsonText) }.getOrNull() ?: continue
+        val sub = (element as? JsonObject)?.get("subscription") as? JsonObject ?: continue
         return quotaFromSubscription(sub)
     }
     return null
 }
 
+/** Ambil string dari satu key JsonObject (null kalau key tidak ada / null JSON). */
+private fun JsonObject.str(key: String): String? =
+    (this[key] as? JsonPrimitive)?.contentOrNull
+
 /** Petakan satu objek `subscription` Flight ke [AccountQuota]. */
-private fun quotaFromSubscription(sub: JSONObject): AccountQuota {
-    val usage = sub.optJSONObject("usage")
-    val percentUsed = if (usage != null && usage.has("percentUsed")) {
-        usage.optDouble("percentUsed").takeIf { it in 0.0..100.0 }
-    } else null
-    val reset = sub.optString("statusSubtitle", "").let { subtitle ->
+private fun quotaFromSubscription(sub: JsonObject): AccountQuota {
+    val usage = sub["usage"] as? JsonObject
+    val percentUsed = (usage?.get("percentUsed") as? JsonPrimitive)?.doubleOrNull
+        ?.takeIf { it in 0.0..100.0 }
+    val reset = sub.str("statusSubtitle")?.let { subtitle ->
         Regex("""Weekly limit resets? on (.+)""", RegexOption.IGNORE_CASE)
             .find(subtitle)?.groupValues?.getOrNull(1)?.trim()
-    } ?: usage?.let { u ->
-        if (u.has("resetsAt")) {
-            // Fallback kalau statusSubtitle tidak ada: format epoch (detik)
-            // ke "Dec 8" (UTC, supaya deterministik — sama dengan yang
-            // ditampilkan situs untuk tanggal ini).
-            val epochMs = u.optLong("resetsAt") * 1000L
-            SimpleDateFormat("MMM d", Locale.ENGLISH).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }.format(Date(epochMs))
-        } else null
+    } ?: (usage?.get("resetsAt") as? JsonPrimitive)?.longOrNull?.let { epochSec ->
+        // Fallback kalau statusSubtitle tidak ada: format epoch (detik)
+        // ke "Dec 8" (UTC, supaya deterministik — sama dengan yang
+        // ditampilkan situs untuk tanggal ini).
+        val epochMs = epochSec * 1000L
+        SimpleDateFormat("MMM d", Locale.ENGLISH).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(Date(epochMs))
     }
-    val plan = sub.optString("usageRowLabel", "").ifBlank { null }
-        ?: sub.optJSONObject("tier")?.optString("name", "")?.ifBlank { null }
-    val extraLeft = sub.optString("topupRowValueLabel", "").let { label ->
+    val plan = sub.str("usageRowLabel")?.ifBlank { null }
+        ?: (sub["tier"] as? JsonObject)?.str("name")?.ifBlank { null }
+    val extraLeft = sub.str("topupRowValueLabel")?.let { label ->
         Regex("""\(([^)]+)\)""").find(label)?.groupValues?.getOrNull(1)?.trim()
     }
     return AccountQuota(
