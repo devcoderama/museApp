@@ -109,4 +109,82 @@ class ParseCookieTextTest {
     fun textWithoutEquals_returnsEmptyMap() {
         assertTrue(parseCookieText("hello world").isEmpty())
     }
+
+    // --- Format header jaringan (tab Network / cURL) ---
+
+    @Test
+    fun cookieHeaderLine_isParsed() {
+        assertEquals(
+            mapOf("hatch_sess" to "abc", "hatch_vml" to "def"),
+            parseCookieText("Cookie: hatch_sess=abc; hatch_vml=def"),
+        )
+    }
+
+    @Test
+    fun lowercaseCookieHeaderLine_isParsed() {
+        // Gaya header HTTP/2 (huruf kecil) dari tab Network.
+        assertEquals(
+            mapOf("hatch_sess" to "abc", "hatch_vml" to "def"),
+            parseCookieText("cookie: hatch_sess=abc; hatch_vml=def"),
+        )
+    }
+
+    @Test
+    fun setCookieHeaderLines_onlyFirstPairIsParsed() {
+        // Atribut setelah ';' (Path, Secure, ...) diabaikan.
+        assertEquals(
+            mapOf("hatch_sess" to "abc", "hatch_vml" to "def"),
+            parseCookieText(
+                "Set-Cookie: hatch_sess=abc; Path=/; Secure; HttpOnly\n" +
+                    "Set-Cookie: hatch_vml=def; Path=/; Max-Age=172800",
+            ),
+        )
+    }
+
+    @Test
+    fun curlHeaderLines_areParsed() {
+        assertEquals(
+            mapOf("hatch_sess" to "abc", "hatch_vml" to "def"),
+            parseCookieText("-H 'Cookie: hatch_sess=abc; hatch_vml=def'"),
+        )
+        assertEquals(
+            mapOf("hatch_sess" to "abc"),
+            parseCookieText("--header \"Cookie: hatch_sess=abc\""),
+        )
+    }
+
+    @Test
+    fun singleLineCurlCommand_cookieHeaderIsExtracted() {
+        assertEquals(
+            mapOf("hatch_sess" to "abc", "hatch_vml" to "def"),
+            parseCookieText(
+                "curl 'https://muse.ai/api/session' -H 'Cookie: hatch_sess=abc; hatch_vml=def' -H 'User-Agent: x'",
+            ),
+        )
+    }
+
+    @Test
+    fun fullHeadersBlock_onlyCookieLinesAreUsed() {
+        // Blok header utuh dari tab Network: baris lain diabaikan — tanpa
+        // ini, `Sec-CH-UA: "Chromium";v="135"` akan menghasilkan cookie
+        // palsu `v=135`.
+        val block = "GET /api/session HTTP/1.1\n" +
+            "Host: muse.ai\n" +
+            "User-Agent: Mozilla/5.0\n" +
+            "Sec-CH-UA: \"Chromium\";v=\"135\", \"Not-A.Brand\";v=\"8\"\n" +
+            "Cookie: hatch_sess=abc; hatch_vml=def\n" +
+            "Accept: application/json"
+        assertEquals(
+            mapOf("hatch_sess" to "abc", "hatch_vml" to "def"),
+            parseCookieText(block),
+        )
+    }
+
+    @Test
+    fun multipleCookieHeaderLines_areJoined() {
+        assertEquals(
+            mapOf("hatch_sess" to "abc", "hatch_vml" to "def", "datr" to "x"),
+            parseCookieText("Cookie: hatch_sess=abc\nCookie: hatch_vml=def; datr=x"),
+        )
+    }
 }

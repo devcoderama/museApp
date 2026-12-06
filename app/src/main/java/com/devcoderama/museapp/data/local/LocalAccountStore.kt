@@ -302,6 +302,72 @@ fun migrateLegacyAccountIds(accounts: List<LocalMuseAccount>): List<LocalMuseAcc
 private val COOKIE_ATTRIBUTE_NAMES = setOf("expires", "max-age", "domain", "path", "samesite")
 
 /**
+ * Regex baris header cookie dari tab Network / cURL (case-insensitive).
+ * - "Cookie: hatch_sess=...; hatch_vml=..." — huruf kecil "cookie:" juga
+ *   cocok (gaya header HTTP/2), dan boleh dibungkus "-H '...'" / '--header "..."'.
+ * - "Set-Cookie: hatch_sess=...; Path=/; ..." (header respons) — hanya
+ *   pasangan pertama yang dipakai, sisanya atribut.
+ * Kalau ada SATU SAJA baris seperti ini, HANYA baris-baris itu yang dipakai
+ * sebagai sumber cookie: baris header lain (Host, User-Agent, Sec-CH-UA,
+ * ...) diabaikan supaya tidak kepasarse jadi cookie (mis.
+ * `Sec-CH-UA: "Chromium";v="135"` akan menghasilkan cookie palsu `v=135`
+ * kalau ikut diurai sebagai teks biasa).
+ */
+private val NETWORK_COOKIE_LINE =
+    Regex("""^\s*cookie\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+private val NETWORK_SET_COOKIE_LINE =
+    Regex("""^\s*set-cookie\s*:\s*(.+)$""", RegexOption.IGNORE_CASE)
+
+/** Fallback perintah cURL satu baris, mis. `curl 'https://muse.ai/...' -H 'Cookie: a=1; b=2'`. */
+private val NETWORK_COOKIE_CURL_INLINE =
+    Regex("""["']\s*cookie\s*:\s*([^'"]+)["']""", RegexOption.IGNORE_CASE)
+
+/** Kupas pembungkus cURL "-H '...'" / '--header "..."' dari satu baris. */
+internal fun unwrapCurlHeader(line: String): String {
+    val t = line.trim()
+    val afterFlag = when {
+        t.startsWith("-H ") || t.startsWith("-H\t") -> t.substring(2).trim()
+        t.startsWith("--header ") || t.startsWith("--header\t") -> t.substring(8).trim()
+        else -> return t
+    }
+    // Hanya buang sepasang kutip pembungkus kalau awal-akhirnya sama —
+    // kutip di dalam value cookie tidak boleh ikut terpotong.
+    if (afterFlag.length >= 2 &&
+        (afterFlag.first() == '\'' || afterFlag.first() == '"') &&
+        afterFlag.last() == afterFlag.first()
+    ) {
+        return afterFlag.substring(1, afterFlag.length - 1)
+    }
+    return afterFlag
+}
+
+/**
+ * Kalau teks tempel berisi baris header jaringan (Cookie: / Set-Cookie:),
+ * kembalikan teks cookie gabungan dari baris-baris itu saja; kalau tidak
+ * ada, kembalikan null supaya pemanggil memakai jalur biasa (teks/JSON).
+ */
+internal fun extractNetworkCookieText(text: String): String? {
+    val found = mutableListOf<String>()
+    text.lines().forEach { rawLine ->
+        val line = unwrapCurlHeader(rawLine)
+        NETWORK_COOKIE_LINE.find(line)?.let { found += it.groupValues[1].trim() }
+            ?: NETWORK_SET_COOKIE_LINE.find(line)?.let {
+                // Set-Cookie: hanya pasangan pertama; atribut setelah ';'
+                // diabaikan (pakai pemecah yang sadar tanda kutip).
+                splitCookieSegments(it.groupValues[1])
+                    .firstOrNull { seg -> seg.isNotBlank() }
+                    ?.trim()?.let { first -> found += first }
+            }
+    }
+    if (found.isEmpty() && !text.trimStart().startsWith("{")) {
+        // Perintah cURL satu baris — tidak diawali '{', jadi tidak akan
+        // menyambar JSON yang kebetulan berisi kata "cookie:".
+        NETWORK_COOKIE_CURL_INLINE.find(text)?.let { found += it.groupValues[1].trim() }
+    }
+    return found.takeIf { it.isNotEmpty() }?.joinToString("\n")
+}
+
+/**
  * Parser "a=1; b=2" / JSON — semantik sama seperti parse_cookie_text() di muse2api/app.py.
  * Format: teks `hatch_sess=...; hatch_vml=...` (satu baris) atau satu cookie per baris;
  * JSON `{"hatch_sess": "..."}` (boleh multi-baris / pretty-printed); baris kosong dan
@@ -309,9 +375,16 @@ private val COOKIE_ATTRIBUTE_NAMES = setOf("expires", "max-age", "domain", "path
  * `=` di dalam tanda kutip tidak memecah cookie. Atribut cookie (Path, Domain, Expires,
  * Max-Age, SameSite) bukan cookie dan diabaikan. Teks berawalan `{` tapi bukan JSON valid
  * menghasilkan map kosong, supaya pemanggil bisa melaporkan hatch_sess hilang.
+ * Format header jaringan (tab Network / cURL) juga diterima: baris "Cookie: ..." /
+ * "Set-Cookie: ..." (boleh dibungkus "-H '...'"), atau perintah cURL satu baris —
+ * lihat [extractNetworkCookieText].
  */
 fun parseCookieText(text: String): Map<String, String> {
-    val cleaned = text.lines()
+    // Format header jaringan: kalau ada baris Cookie:/Set-Cookie:, HANYA
+    // baris itu yang dipakai — baris header lain diabaikan. Kalau tidak
+    // ada, jalur biasa (teks "a=1; b=2" / JSON) tetap jalan seperti dulu.
+    val source = extractNetworkCookieText(text) ?: text
+    val cleaned = source.lines()
         .filter { val t = it.trim(); t.isNotEmpty() && !t.startsWith("#") }
         .joinToString("\n")
         .trim()
