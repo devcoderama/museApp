@@ -11,6 +11,9 @@ import com.devcoderama.museapp.data.local.LocalAccountStore
 import com.devcoderama.museapp.data.muse.MuseChatRepository
 import com.devcoderama.museapp.data.muse.MuseStreamTimeoutException
 import com.devcoderama.museapp.data.muse.StreamPhase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +23,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -107,7 +112,11 @@ class ChatViewModel(
         val text = prompt.trim()
         val groupId = _currentGroupId.value ?: return
         if ((text.isEmpty() && attachment == null) || _isGenerating.value) return
-        viewModelScope.launch {
+        generationJob = viewModelScope.launch {
+            // Mutex: tolak kirim kedua yang bersamaan. tryLock di dalam
+            // launch (bukan di luar) supaya dua ketukan cepat yang lolos
+            // cek _isGenerating tetap hanya satu yang jalan.
+            if (!sendMutex.tryLock()) return@launch
             _isGenerating.value = true
             _error.value = null
             try {
@@ -127,9 +136,16 @@ class ChatViewModel(
                     )
                 }
                 db.chatDao().touchGroup(groupId)
+            } catch (e: CancellationException) {
+                // Stop ditekan: snapshot parsial anggota yang sedang
+                // menjawab sudah disimpan oleh repo.sendToGroup. Jangan
+                // tampilkan error palsu — teruskan pembatalan supaya
+                // Job berakhir batal.
+                throw e
             } catch (e: Exception) {
                 _error.value = e.message ?: "Chat grup gagal"
             } finally {
+                sendMutex.unlock()
                 _isGenerating.value = false
                 _groupReplying.value = null
             }
@@ -157,6 +173,35 @@ class ChatViewModel(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
+    /**
+     * P0-2: pelindung kirim ganda + pegangan Job generasi aktif.
+     * send()/sendGroup() memegang sendMutex selama satu generasi penuh
+     * (tryLock: kirim kedua yang bersamaan ditolak). stopChat() TIDAK
+     * butuh mutex — ia hanya membatalkan generationJob, jadi tetap bisa
+     * dipanggil saat generating.
+     */
+    private val sendMutex = Mutex()
+    private var generationJob: Job? = null
+
+    /**
+     * Hentikan jawaban yang sedang berjalan (P0-2, tombol Stop di
+     * ChatScreen / GroupChatScreen).
+     * 1) Batalkan Job pengumpul streaming — finally di send()/sendGroup()
+     *    menyimpan snapshot parsial terakhir ke Room dan mengembalikan
+     *    input (_isGenerating=false, _streamingText="",
+     *    _groupReplying=null).
+     * 2) Klik tombol Stop di halaman web supaya Muse juga berhenti
+     *    menghasilkan di sisi web (best effort, tidak boleh error).
+     * Tidak menampilkan pesan error apa pun. No-op kalau tidak generating.
+     */
+    fun stopChat() {
+        if (!_isGenerating.value) return
+        viewModelScope.launch {
+            generationJob?.cancel()
+            runCatching { repo.stopChat() }
+        }
+    }
+
     fun selectThread(id: String?) {
         _currentThreadId.value = id
         // P0-4: buka thread WEB-nya, jangan cuma ganti threadId lokal.
@@ -181,10 +226,19 @@ class ChatViewModel(
     fun send(prompt: String, attachment: Attachment? = null) {
         val text = prompt.trim()
         if ((text.isEmpty() && attachment == null) || _isGenerating.value) return
-        viewModelScope.launch {
+        generationJob = viewModelScope.launch {
+            // Mutex: tolak kirim kedua yang bersamaan (lihat sendGroup).
+            if (!sendMutex.tryLock()) return@launch
             _isGenerating.value = true
             _error.value = null
             _streamingText.value = ""
+            // Dideklarasikan di luar try supaya catch CancellationException
+            // bisa menyimpan snapshot parsial terakhir yang sudah terkumpul.
+            // sb menampung snapshot lengkap terbaru (P0-3: replace, bukan
+            // append); savedThreadId diisi begitu threadId diketahui di
+            // dalam try (cabang baru / lama P0-4).
+            val sb = StringBuilder()
+            var savedThreadId: String? = null
             try {
                 val existingThread = _currentThreadId.value?.let { db.chatDao().threadById(it) }
                 // Thread milik akun lain: pilih akun itu dulu, supaya switch
@@ -228,6 +282,7 @@ class ChatViewModel(
                         ),
                     )
                 }
+                savedThreadId = threadId
                 // Riwayat multi-turn sudah ada di thread web muse.ai — kirim
                 // hanya prompt baru, dan simpan salinannya ke Room untuk dibaca offline.
                 // webThreadId diteruskan supaya repo membuka thread web yang
@@ -235,7 +290,6 @@ class ChatViewModel(
                 // streamChat meng-emit snapshot lengkap jawaban (P0-3):
                 // ganti teks streaming, jangan ditempel — kalau tidak,
                 // revisi jawaban Muse akan tampil dua kali di bubble.
-                val sb = StringBuilder()
                 repo.streamChat(text, attachment, webThreadId).collect { fullText ->
                     sb.setLength(0)
                     sb.append(fullText)
@@ -257,6 +311,27 @@ class ChatViewModel(
                     }
                 }
                 db.chatDao().touchThread(threadId)
+            } catch (e: CancellationException) {
+                // Stop ditekan: sb berisi snapshot lengkap terakhir (P0-3),
+                // bukan delta — simpan sebagai pesan assistant (jangan
+                // dibuang), jangan tampilkan error, lalu teruskan
+                // pembatalan supaya Job berakhir batal. Penyimpanan
+                // dibungkus NonCancellable karena coroutine ini sedang
+                // dibatalkan — suspend fun biasa akan langsung melempar
+                // CancellationException lagi dan snapshot hilang.
+                val partial = sb.toString()
+                val tid = savedThreadId
+                if (partial.isNotBlank() && tid != null) {
+                    withContext(NonCancellable) {
+                        runCatching {
+                            db.chatDao().insertMessage(
+                                ChatMessageEntity(threadId = tid, role = "assistant", content = partial),
+                            )
+                            db.chatDao().touchThread(tid)
+                        }
+                    }
+                }
+                throw e
             } catch (e: Exception) {
                 // Timeout total (P0-3): jawaban parsial tetap disimpan ke
                 // Room, jangan dibuang — user tetap bisa membacanya.
@@ -270,6 +345,7 @@ class ChatViewModel(
                 }
                 _error.value = e.message ?: "Chat gagal"
             } finally {
+                sendMutex.unlock()
                 _isGenerating.value = false
                 _streamingText.value = ""
             }

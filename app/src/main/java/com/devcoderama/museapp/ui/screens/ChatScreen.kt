@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -353,11 +354,20 @@ fun ChatScreen(
                         enabled = !generating,
                         maxLines = 4,
                     )
-                    IconButton(
-                        onClick = { chatVm.send(input, pendingAttachment); input = ""; pendingAttachment = null },
-                        enabled = (input.isNotBlank() || pendingAttachment != null) && !generating,
-                    ) {
-                        Icon(Icons.Default.Send, contentDescription = s["send"])
+                    // P0-2: saat Muse menjawab, tombol Kirim berubah menjadi
+                    // tombol Stop — selalu aktif selama generating, supaya user
+                    // bisa menghentikan jawaban kapan pun.
+                    if (generating) {
+                        IconButton(onClick = { chatVm.stopChat() }) {
+                            Icon(Icons.Default.Stop, contentDescription = s["stop"])
+                        }
+                    } else {
+                        IconButton(
+                            onClick = { chatVm.send(input, pendingAttachment); input = ""; pendingAttachment = null },
+                            enabled = (input.isNotBlank() || pendingAttachment != null) && !generating,
+                        ) {
+                            Icon(Icons.Default.Send, contentDescription = s["send"])
+                        }
                     }
                 }
             }

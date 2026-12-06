@@ -13,6 +13,7 @@ import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -457,6 +458,25 @@ class MuseWebEngine(context: Context) {
         return evalString(js) ?: "error"
     }
 
+    /**
+     * Klik tombol Stop di composer web muse.ai (P0-2, tombol Stop).
+     * Selector sama dengan yang dipakai pollJs / resetThreadIfNeeded:
+     * data-testid hatch-composer-stop-button, lalu fallback aria-label Stop.
+     * Mengembalikan true kalau tombol ditemukan dan diklik; false kalau
+     * tombol tidak ada (mis. Muse sudah selesai menjawab sendiri).
+     * Tidak melempar — pemanggil (repository) memperlakukannya best effort.
+     */
+    suspend fun stopChat(): Boolean {
+        val js = """(function(){
+            var b=document.querySelector('[data-testid="hatch-composer-stop-button"]')
+                ||document.querySelector('button[aria-label*="Stop" i]')
+                ||document.querySelector('button[aria-label*="停止"]');
+            if(!b)return 'not-found';
+            b.click();return 'clicked';
+        })()"""
+        return evalString(js) == "clicked"
+    }
+
     suspend fun sendPrompt(prompt: String): Boolean {
         withContext(Dispatchers.Main) {
             eval("""(function(){var ta=document.querySelector('textarea');
@@ -576,6 +596,13 @@ class MuseWebEngine(context: Context) {
      * Main thread. evaluateJavascript tetap dipanggil di Main di dalam
      * eval() (syarat WebView), tapi loop, delay, dan olah teks kini di
      * luar Main, jadi input dan scroll tetap responsif saat streaming.
+     *
+     * Pembatalan (P0-2, tombol Stop): loop memeriksa ensureActive() di
+     * tiap iterasi dan sesudah pollChat(). CancellationException
+     * diteruskan apa adanya ke collector — tidak diubah menjadi
+     * MuseEngineException / MuseStreamTimeoutException — supaya pemanggil
+     * bisa menyimpan snapshot parsial terakhir tanpa error palsu.
+     * finally di bawah mengembalikan fase ke IDLE saat dibatalkan.
      */
     fun streamChat(prompt: String, timeoutSec: Int = 300): Flow<String> = flow {
         if (!waitReady()) throw MuseEngineException("Halaman muse.ai tidak siap (textarea tidak muncul) — cek login / jaringan.")
@@ -601,6 +628,11 @@ class MuseWebEngine(context: Context) {
         var gotFirst = false
         try {
             while (System.currentTimeMillis() < totalDeadline) {
+                // P0-2: hormati pembatalan (tombol Stop) — delay() sudah
+                // melempar CancellationException, tapi cek eksplisit di
+                // sini supaya pembatalan yang tiba saat pollChat() langsung
+                // dihormati dan tidak pernah ditelan menjadi error generik.
+                currentCoroutineContext().ensureActive()
                 if (!gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
                     _streamPhase.value = StreamPhase.TIMEOUT
                     Log.w(TAG, "streamChat: timeout jawaban pertama 40 dtk")
@@ -609,6 +641,7 @@ class MuseWebEngine(context: Context) {
                 }
                 delay(120)
                 val (cnt, cur, hasStop) = pollChat()
+                currentCoroutineContext().ensureActive()
                 if (cur.isEmpty() || (cnt <= baseCount && cur == baseText)) {
                     // Bubble lama / belum ada jawaban baru — abaikan.
                     if (System.currentTimeMillis() - sentAt > 14_000) {

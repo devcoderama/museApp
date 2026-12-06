@@ -5,9 +5,12 @@ import com.devcoderama.museapp.data.local.GroupEntity
 import com.devcoderama.museapp.data.local.LocalAccountStore
 import com.devcoderama.museapp.data.local.LocalMuseAccount
 import com.devcoderama.museapp.data.local.parseQuotaText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Orkestrasi chat lokal: akun (cookie terenkripsi) + sesi HTTP + WebView.
@@ -175,6 +178,19 @@ class MuseChatRepository(
     }
 
     /**
+     * Hentikan jawaban yang sedang berjalan (P0-2, tombol Stop).
+     * Klik tombol Stop di halaman web supaya Muse berhenti menghasilkan
+     * di sisi web. Best effort: kalau engine tidak ada / tombol tidak
+     * ditemukan, tidak melempar — pembatalan lokal (Job pengumpul Flow
+     * di ViewModel) tetap menghentikan streaming. Tidak pernah
+     * menghasilkan pesan error.
+     */
+    suspend fun stopChat() {
+        val eng = engine ?: return
+        runCatching { eng.stopChat() }
+    }
+
+    /**
      * Baca kuota akun dari panel Settings web muse.ai (port engine.py quota()).
      * Hasil disimpan ke store (AccountQuota) dan ditampilkan di daftar chat
      * sebagai "Sisa token: …". Mengembalikan null kalau panel tidak terbaca —
@@ -223,6 +239,17 @@ class MuseChatRepository(
                     answer.setLength(0)
                     answer.append(it)
                 }
+            } catch (e: CancellationException) {
+                // Stop ditekan di tengah giliran anggota ini: answer berisi
+                // snapshot lengkap terakhir (P0-3), bukan delta — simpan
+                // sebagai balasan anggota ini (bukan dibuang, bukan error),
+                // lalu teruskan pembatalan — jangan ubah menjadi pesan
+                // "⚠️ gagal menjawab" palsu. Penyimpanan dibungkus
+                // NonCancellable karena coroutine ini sedang dibatalkan.
+                if (answer.isNotEmpty()) {
+                    withContext(NonCancellable) { onReply(member, answer.toString()) }
+                }
+                throw e
             } catch (e: Exception) {
                 answer.append("⚠️ ${member.label} gagal menjawab: ${e.message}")
             }
