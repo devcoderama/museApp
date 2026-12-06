@@ -25,6 +25,48 @@ data class ChatThreadEntity(
     val updatedAt: Long = System.currentTimeMillis(),
 )
 
+/**
+ * Grup chat antar akun Muse — ala grup Telegram.
+ * memberIds disimpan sebagai JSON array id akun (LocalMuseAccount.id),
+ * urutan = urutan anggota ditambahkan satu per satu di CreateGroupScreen.
+ * Pesan grup tinggal di GroupMessageEntity, BUKAN di thread 1:1.
+ */
+@Entity(tableName = "groups")
+data class GroupEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val memberIdsJson: String = "[]", // ["abc123","def456"]
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+) {
+    val memberIds: List<String>
+        get() = runCatching {
+            kotlinx.serialization.json.Json.decodeFromString<List<String>>(memberIdsJson)
+        }.getOrDefault(emptyList())
+}
+
+@Entity(
+    tableName = "group_messages",
+    foreignKeys = [ForeignKey(
+        entity = GroupEntity::class,
+        parentColumns = ["id"],
+        childColumns = ["groupId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+    indices = [Index("groupId")],
+)
+data class GroupMessageEntity(
+    @PrimaryKey val id: String = UUID.randomUUID().toString(),
+    val groupId: String,
+    /** id akun Muse pengirim; "user" untuk pesan pengguna sendiri. */
+    val senderId: String,
+    /** Nama yang tampil di atas bubble — label akun Muse, atau "Kamu". */
+    val senderLabel: String,
+    val role: String, // "user" | "assistant"
+    val content: String,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
 @Entity(
     tableName = "messages",
     foreignKeys = [ForeignKey(
@@ -69,9 +111,42 @@ interface ChatDao {
 
     @Query("DELETE FROM threads WHERE id = :threadId")
     suspend fun deleteThread(threadId: String)
+
+    // ---------- Grup ----------
+
+    @Query("SELECT * FROM groups ORDER BY updatedAt DESC")
+    fun groups(): Flow<List<GroupEntity>>
+
+    @Query("SELECT * FROM groups WHERE id = :groupId")
+    suspend fun groupById(groupId: String): GroupEntity?
+
+    @Query("SELECT * FROM group_messages WHERE groupId = :groupId ORDER BY createdAt ASC")
+    fun groupMessages(groupId: String): Flow<List<GroupMessageEntity>>
+
+    @Query("SELECT * FROM group_messages WHERE groupId = :groupId ORDER BY createdAt DESC LIMIT 1")
+    suspend fun lastGroupMessage(groupId: String): GroupMessageEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGroup(group: GroupEntity)
+
+    @Insert
+    suspend fun insertGroupMessage(message: GroupMessageEntity)
+
+    @Update
+    suspend fun updateGroup(group: GroupEntity)
+
+    @Query("UPDATE groups SET updatedAt = :now WHERE id = :groupId")
+    suspend fun touchGroup(groupId: String, now: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM groups WHERE id = :groupId")
+    suspend fun deleteGroup(groupId: String)
 }
 
-@Database(entities = [ChatThreadEntity::class, ChatMessageEntity::class], version = 1, exportSchema = false)
+@Database(
+    entities = [ChatThreadEntity::class, ChatMessageEntity::class, GroupEntity::class, GroupMessageEntity::class],
+    version = 2,
+    exportSchema = false,
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
 
