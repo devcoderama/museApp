@@ -6,11 +6,21 @@ cookie akun disimpan terenkripsi di HP, chat dijalankan lewat WebView ke
 `muse.ai` — cara yang sama seperti `muse2api/engine.py`, hanya saja mesinnya
 pindah dari server ke HP.
 
-## Fitur (v0.2 — lokal)
+## Fitur (v0.3 — UI ala Telegram + grup)
 
+- **Daftar obrolan ala Telegram**: layar utama menampilkan satu baris per
+  akun Muse — avatar lingkaran (huruf awal nama), nama di atas, dan di
+  bawah nama: **sisa token + kedaluwarsa cookie**. Ketuk profil/baris untuk
+  membuka chat akun itu. Tema gelap ala Telegram/Nekogram.
+- **Grup chat antar Muse**: buat grup, tambah anggota satu per satu
+  (minimal 2 akun). Pesan ke grup dijawab bergiliran oleh tiap anggota;
+  tiap balasan menampilkan **avatar + nama akun** pengirimnya di atas
+  bubble, seperti anggota grup di Telegram.
+- **Sisa token dari panel Settings**: kuota mingguan dibaca dari panel
+  Settings web muse.ai (General -> Usage, port `quota()` di
+  muse2api/engine.py) — tombol **Token** di kartu akun memperbaruinya.
 - **Multi-akun lokal**: tambah beberapa akun Muse, masing-masing cookie-nya
   (`hatch_sess`, `hatch_vml`, …) tersimpan terenkripsi di HP ini saja.
-  Pilih akun di tab Akun, chat berikutnya memakai akun itu.
 - **Login dari HP**: login `muse.ai` di WebView dalam aplikasi — cookie sesi
   (termasuk HttpOnly) dibaca lewat `CookieManager` dan disimpan lokal.
   Atau tempel teks cookie / JSON, atau impor banyak sekaligus (satu baris per akun).
@@ -45,7 +55,8 @@ Detail lengkap: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 ```bash
 # Buka proyek ini di Android Studio (Hedgehog ke atas, JDK 17)
 # Run di emulator / HP. Tidak ada server yang perlu dinyalakan.
-# Tab Akun → + Tambah akun → login muse.ai → kembali ke tab Chat.
+# Tab Akun (ikon orang di bar atas daftar obrolan) → + Tambah akun → login muse.ai → kembali ke daftar obrolan, ketuk akun untuk chat.
+# FAB "+" di daftar obrolan → buat grup, centang anggotanya satu per satu.
 ```
 
 Build lewat CI: setiap push ke `main` membangun APK debug di GitHub Actions
@@ -81,7 +92,8 @@ Build lewat CI: setiap push ke `main` membangun APK debug di GitHub Actions
 
 - [x] Mode lokal: cookie terenkripsi, WebView engine, tes sesi /api/session
 - [x] Multi-akun lokal + pilih akun per chat
+- [x] UI ala Telegram: daftar obrolan, avatar, grup chat antar Muse
+- [x] Sisa token dari panel Settings web (seperti `_QUOTA_*_JS` di engine.py)
 - [ ] Markdown + blok kode di bubble chat
 - [ ] Ekstrak hasil gambar/video dari bubble ke galeri (seperti `_ATT_JS` di engine.py)
 - [ ] Notifikasi saat akun hampir kedaluwarsa + auto-renew /api/session berkala
-- [ ] Kuota mingguan dari panel Settings web (seperti `_QUOTA_*_JS` di engine.py)
