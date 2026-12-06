@@ -1,7 +1,10 @@
 package com.devcoderama.museapp.data.muse
 
+import com.devcoderama.museapp.data.local.AccountQuota
+import com.devcoderama.museapp.data.local.GroupEntity
 import com.devcoderama.museapp.data.local.LocalAccountStore
 import com.devcoderama.museapp.data.local.LocalMuseAccount
+import com.devcoderama.museapp.data.local.parseQuotaText
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -94,10 +97,59 @@ class MuseChatRepository(
 
     fun streamChat(prompt: String): Flow<String> {
         val account = currentAccount ?: throw MuseEngineException("Belum ada akun — tambah akun dulu di tab Akun.")
+        return streamChatFor(account, prompt)
+    }
+
+    /** Chat sebagai akun tertentu (bukan hanya akun terpilih) — dipakai grup. */
+    fun streamChatFor(account: LocalMuseAccount, prompt: String): Flow<String> {
         val eng = engine ?: throw MuseEngineException("Engine WebView belum siap — buka tab Chat dulu.")
         return kotlinx.coroutines.flow.flow {
             if (engineAccountId != account.id) switchTo(account)
             eng.streamChat(prompt).collect { emit(it) }
+        }
+    }
+
+    /**
+     * Baca kuota akun dari panel Settings web muse.ai (port engine.py quota()).
+     * Hasil disimpan ke store (AccountQuota) dan ditampilkan di daftar chat
+     * sebagai "Sisa token: …". Mengembalikan null kalau panel tidak terbaca —
+     * UI menampilkan "Sisa token: —" dan tidak menimpa data kuota lama.
+     * Throttle: maks 1x per jam per akun, kecuali force=true.
+     */
+    suspend fun refreshQuota(account: LocalMuseAccount, force: Boolean = false): AccountQuota? {
+        val eng = engine ?: throw MuseEngineException("Engine WebView belum siap — buka tab Chat dulu.")
+        val last = store.accounts.value.firstOrNull { it.id == account.id }?.quotaUpdatedAt ?: 0
+        if (!force && System.currentTimeMillis() - last < 60 * 60 * 1000) {
+            return store.accounts.value.firstOrNull { it.id == account.id }?.quota
+        }
+        if (engineAccountId != account.id) switchTo(account)
+        val raw = eng.readQuotaText() ?: return null
+        val quota = parseQuotaText(raw)
+        if (quota.weeklyUsedPct == null && quota.extraTokensLeft == null) return null
+        store.updateQuota(account.id, quota)
+        return quota
+    }
+
+    /**
+     * Kirim satu pesan ke grup: tiap anggota Muse menjawab BERGILIRAN,
+     * satu per satu — karena CookieManager global hanya bisa satu akun aktif.
+     * Urutan = urutan anggota di grup. onReply dipanggil per anggota yang
+     * selesai menjawab (untuk disimpan sebagai pesan grup dengan nama akun).
+     * Akun yang gagal menjawab dilewati dengan pesan error sebagai balasan.
+     */
+    suspend fun sendToGroup(group: GroupEntity, prompt: String, onReply: suspend (LocalMuseAccount, String) -> Unit) {
+        val members = group.memberIds.mapNotNull { id ->
+            store.accounts.value.firstOrNull { it.id == id && it.enabled }
+        }
+        if (members.isEmpty()) throw MuseEngineException("Grup ini tidak punya anggota aktif.")
+        for (member in members) {
+            val answer = StringBuilder()
+            try {
+                streamChatFor(member, prompt).collect { answer.append(it) }
+            } catch (e: Exception) {
+                answer.append("⚠️ ${member.label} gagal menjawab: ${e.message}")
+            }
+            if (answer.isNotEmpty()) onReply(member, answer.toString())
         }
     }
 }
