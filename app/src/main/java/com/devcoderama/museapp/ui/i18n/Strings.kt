@@ -107,6 +107,9 @@ private val STRINGS_ID = mapOf(
     "quota_reset" to " • Reset %1\$s",
     "quota_exp" to "Exp %1\$s",
     "profile" to "Profil",
+    "login_title" to "Login muse.ai",
+    "open_login" to "Buka login muse.ai",
+    "login_failed" to "Gagal memuat muse.ai — cek koneksi lalu ketuk Muat ulang.",
 )
 
 private val STRINGS_EN = mapOf(
@@ -186,4 +189,7 @@ private val STRINGS_EN = mapOf(
     "quota_reset" to " • Reset %1\$s",
     "quota_exp" to "Exp %1\$s",
     "profile" to "Profile",
+    "login_title" to "Log in to muse.ai",
+    "open_login" to "Open muse.ai login",
+    "login_failed" to "Failed to load muse.ai — check your connection, then tap Reload.",
 )

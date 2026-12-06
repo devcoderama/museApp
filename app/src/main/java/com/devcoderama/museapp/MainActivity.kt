@@ -32,6 +32,7 @@ import com.devcoderama.museapp.ui.screens.ChatScreen
 import com.devcoderama.museapp.ui.screens.CreateGroupScreen
 import com.devcoderama.museapp.ui.screens.GroupChatScreen
 import com.devcoderama.museapp.ui.screens.LanguageSettingsScreen
+import com.devcoderama.museapp.ui.screens.LoginWebViewScreen
 import com.devcoderama.museapp.ui.screens.SettingsScreen
 import com.devcoderama.museapp.ui.theme.MuseAppTheme
 
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
  *   group/{groupId}  -> chat grup antar Muse
  *   create_group     -> buat grup, tambah anggota satu per satu
  *   accounts         -> kelola akun (tambah / tes / token / hapus)
+ *   login_webview/{label} -> login muse.ai layar penuh, cookie diambil otomatis
  *   settings         -> pengaturan (menu Bahasa -> halaman bahasa)
  *   language         -> pilihan bahasa aplikasi
  */
@@ -161,7 +163,23 @@ private fun MainNav(chatVm: ChatViewModel, accountsVm: AccountsViewModel, app: M
             )
         }
         composable("accounts") {
-            AccountsScreen(vm = accountsVm)
+            AccountsScreen(
+                vm = accountsVm,
+                onOpenLogin = { label ->
+                    nav.navigate("login_webview/${android.net.Uri.encode(label)}")
+                },
+            )
+        }
+        composable(
+            route = "login_webview/{label}",
+            arguments = listOf(navArgument("label") { type = NavType.StringType }),
+        ) { backStack ->
+            val label = backStack.arguments?.getString("label") ?: ""
+            LoginWebViewScreen(
+                label = label,
+                vm = accountsVm,
+                onDone = { nav.popBackStack() },
+            )
         }
     }
 }
