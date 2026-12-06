@@ -209,7 +209,10 @@ internal class MuseWebStreaming(private val engine: MuseWebEngine) {
         if (!suppressReset && resetThreadIfNeeded()) {
             // P0-6: flow ini jalan di Default, tapi loadUrl wajib Main.
             withContext(Dispatchers.Main) { engine.loadThreadNew() }
-            if (!engine.waitReady(12_000)) throw MuseEngineException("Gagal membuka thread baru.")
+            // Tunggu siap 60 dtk (default), bukan 12 dtk: halaman baru di
+            // VM dingin + data lambat butuh waktu lebih lama untuk hydrate;
+            // 12 dtk terlalu cepat menyerah jadi "Gagal membuka thread baru".
+            if (!engine.waitReady()) throw MuseEngineException("Gagal membuka thread baru.")
         }
         val (baseCount, baseText, _) = pollChat()
         if (!sendPrompt(prompt)) throw MuseEngineException("Pesan tidak terkirim (tombol Send tidak merespons).")

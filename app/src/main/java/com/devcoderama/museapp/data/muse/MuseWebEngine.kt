@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONTokener
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -37,6 +38,15 @@ open class MuseEngineException(message: String) : RuntimeException(message)
  * menyimpannya ke Room sebelum menampilkan error (lihat P0-3), jangan dibuang.
  */
 class MuseStreamTimeoutException(message: String, val partialText: String) : MuseEngineException(message)
+
+/**
+ * Batas satu panggilan evaluateJavascript. WebView TIDAK memberi timeout
+ * sendiri: kalau renderer macet (halaman masih memuat di data lambat /
+ * VM dingin), callback tidak pernah datang dan coroutine pemanggil
+ * menggantung selamanya — semua timeout di atasnya (40/300 dtk streaming,
+ * waitReady 60 dtk) jadi tidak pernah jalan, UI loading terus tanpa error.
+ */
+private const val EVAL_TIMEOUT_MS = 5_000L
 
 /** Fase streaming jawaban Muse — untuk log dan state UI, bukan sekadar error string. */
 enum class StreamPhase {
@@ -419,10 +429,16 @@ class MuseWebEngine(context: Context) {
      * Internal: dipakai komponen fokus (kuota, lampiran, streaming).
      */
     internal suspend fun eval(rawJs: String): String? = withContext(Dispatchers.Main) {
-        suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation { /* evaluateJavascript tak bisa dibatalkan; abaikan callback-nya */ }
-            webView.evaluateJavascript(rawJs) { value ->
-                if (cont.isActive) cont.resume(value)
+        // withTimeoutOrNull: kalau callback tidak datang dalam 5 dtk,
+        // kembalikan null (pemanggil menganggapnya "tidak ada hasil" dan
+        // mengulang / gagal dengan jelas) — jangan gantung selamanya.
+        // Callback yang datang terlambat diabaikan (cont sudah tidak aktif).
+        withTimeoutOrNull(EVAL_TIMEOUT_MS) {
+            suspendCancellableCoroutine { cont ->
+                cont.invokeOnCancellation { /* evaluateJavascript tak bisa dibatalkan; abaikan callback-nya */ }
+                webView.evaluateJavascript(rawJs) { value ->
+                    if (cont.isActive) cont.resume(value)
+                }
             }
         }
     }
