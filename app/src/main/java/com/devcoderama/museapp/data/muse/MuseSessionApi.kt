@@ -1,12 +1,14 @@
 package com.devcoderama.museapp.data.muse
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpCookie
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -23,6 +25,13 @@ data class SessionResult(
     /** Cookie terbaru setelah muse.ai merotasi (Set-Cookie) — WAJIB disimpan kembali. */
     val cookies: Map<String, String>,
     val expires: Map<String, Long>,
+    /**
+     * Penjelasan singkat kalau [ok] == false — mis. timeout menunggu VM
+     * RUNNING, atau VM masih STARTING. Dipakai pemanggil untuk menampilkan
+     * error yang jelas (bukan "sesi tidak assigned" yang menyesatkan).
+     * null kalau [ok] == true. (P1-1)
+     */
+    val message: String? = null,
 )
 
 /**
@@ -47,6 +56,13 @@ class MuseSessionApi(
         .followRedirects(false)
         .build(),
 ) {
+    companion object {
+        /** Jeda antar polling GET /api/session setelah wake (P1-1: 2–3 detik). */
+        private const val WAKE_POLL_INTERVAL_MS = 2_500L
+        /** Batas total menunggu VM menjadi RUNNING setelah wake (P1-1: 60 detik). */
+        private const val WAKE_TIMEOUT_MS = 60_000L
+    }
+
     private val ua =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36"
 
@@ -95,6 +111,28 @@ class MuseSessionApi(
         }
     }
 
+    /**
+     * Perbarui sesi akun dan pastikan VM-nya siap dipakai sebelum chat.
+     *
+     * P1-1 — perilaku yang dijamin:
+     * - `ok` hanya `true` kalau `status == "assigned"` DAN `vm_state` sudah
+     *   `RUNNING` (atau `DISABLED` = akun ini memang tidak butuh VM).
+     * - Kalau VM belum jalan, `POST /api/hatch/vm/wake` dipanggil, lalu
+     *   `GET /api/session` di-polling tiap 2,5 detik sampai `RUNNING` atau
+     *   timeout 60 detik. Wake yang gagal / timeout mengembalikan
+     *   `ok = false` + [SessionResult.vmState] terakhir + pesan jelas di
+     *   [SessionResult.message] — TIDAK lagi `ok = true` diam-diam.
+     * - Cookie hasil rotasi (`Set-Cookie`) dipanen dari SEMUA respons
+     *   (wake + tiap polling) dan selalu dikembalikan di [SessionResult],
+     *   termasuk saat wake gagal / timeout / sesi ditolak saat polling —
+     *   jadi pemanggil tetap bisa menyimpannya.
+     * - Error ditangani eksplisit per langkah, bukan satu `runCatching`
+     *   yang menelan semuanya. Error auth (401) dari `GET /api/session`
+     *   pertama tetap dilempar sebagai [MuseAuthException] seperti dulu,
+     *   supaya pemanggil bisa meminta login ulang.
+     * - Chat tidak dimulai saat VM masih starting: pemanggil
+     *   ([MuseChatRepository.renewIfNeeded]) melempar kalau `ok == false`.
+     */
     suspend fun renewSession(
         cookies: Map<String, String>,
         expires: Map<String, Long> = emptyMap(),
@@ -106,41 +144,102 @@ class MuseSessionApi(
         val status = obj.optString("status", null)
         val vmId = obj.optString("vm_id", null)
         var vmState = obj.optString("vm_state", null)
-        var wakeOk = false
+
+        fun result(ok: Boolean, wakeOk: Boolean, message: String?): SessionResult =
+            SessionResult(ok, status, vmState, vmId, wakeOk, curCookies, curExpires, message)
 
         if (status != "assigned") {
             // Tetap kembalikan cookie hasil rotasi — pemanggil harus menyimpannya.
-            return@withContext SessionResult(
-                ok = false, status = status, vmState = vmState, vmId = vmId, wakeOk = false,
-                cookies = curCookies, expires = curExpires,
+            return@withContext result(
+                ok = false, wakeOk = false,
+                message = "muse.ai belum memberikan workspace untuk akun ini (status=${status ?: "?"}).",
             )
         }
-        if (wakeVm && vmId != null && vmState != "DISABLED") {
-            runCatching {
-                val body = JSONObject().apply {
-                    put("vm_id", vmId)
-                    put("retry_count", 0)
-                    put("connect_attempt_id", UUID.randomUUID().toString())
-                }.toString().toRequestBody("application/json".toMediaType())
-                val req = headers(curCookies)
-                    .url("https://muse.ai/api/hatch/vm/wake").post(body).build()
-                client.newCall(req).execute().use { resp ->
-                    harvest(resp, curCookies, curExpires)
-                    if (resp.code == 200) {
-                        val (obj2, harvested2) = getSession(curCookies)
-                        curCookies = (curCookies + harvested2.first).toMutableMap()
-                        curExpires = (curExpires + harvested2.second).toMutableMap()
-                        if (obj2.optString("status") == "assigned") {
-                            vmState = obj2.optString("vm_state", vmState)
-                            wakeOk = vmState == "RUNNING"
-                        }
-                    }
-                }
-            }
+        if (vmState == "RUNNING") {
+            // Sudah jalan — tidak perlu wake.
+            return@withContext result(ok = true, wakeOk = true, message = null)
         }
-        SessionResult(
-            ok = true, status = status, vmState = vmState, vmId = vmId, wakeOk = wakeOk,
-            cookies = curCookies, expires = curExpires,
+        if (vmState == "DISABLED") {
+            // VM memang DISABLED dan tidak butuh wake.
+            return@withContext result(ok = true, wakeOk = false, message = null)
+        }
+        if (!wakeVm) {
+            return@withContext result(
+                ok = false, wakeOk = false,
+                message = "VM muse.ai belum RUNNING (vm_state=${vmState ?: "?"}) — chat tidak dimulai.",
+            )
+        }
+        if (vmId == null) {
+            return@withContext result(
+                ok = false, wakeOk = false,
+                message = "Tidak bisa membangunkan VM: muse.ai tidak mengembalikan vm_id (vm_state=${vmState ?: "?"}).",
+            )
+        }
+
+        // --- Wake eksplisit: tiap kegagalan dikembalikan sebagai ok=false,
+        // bukan ditelan runCatching. Cookie dipanen sebelum cek status. ---
+        val wakeCode: Int
+        try {
+            val body = JSONObject().apply {
+                put("vm_id", vmId)
+                put("retry_count", 0)
+                put("connect_attempt_id", UUID.randomUUID().toString())
+            }.toString().toRequestBody("application/json".toMediaType())
+            val req = headers(curCookies)
+                .url("https://muse.ai/api/hatch/vm/wake").post(body).build()
+            wakeCode = client.newCall(req).execute().use { resp ->
+                harvest(resp, curCookies, curExpires)
+                resp.code
+            }
+        } catch (e: IOException) {
+            return@withContext result(
+                ok = false, wakeOk = false,
+                message = "Gagal memanggil /api/hatch/vm/wake: ${e.message} (vm_state terakhir: ${vmState ?: "?"}).",
+            )
+        }
+        if (wakeCode != 200) {
+            return@withContext result(
+                ok = false, wakeOk = false,
+                message = "POST /api/hatch/vm/wake HTTP $wakeCode — VM tidak berhasil dibangunkan (vm_state terakhir: ${vmState ?: "?"}).",
+            )
+        }
+
+        // --- Polling GET /api/session sampai RUNNING atau timeout 60 detik. ---
+        val pollDeadline = System.currentTimeMillis() + WAKE_TIMEOUT_MS
+        var lastPollError: String? = null
+        while (System.currentTimeMillis() < pollDeadline) {
+            delay(WAKE_POLL_INTERVAL_MS)
+            try {
+                val (pollObj, pollHarvested) = getSession(curCookies)
+                curCookies = (curCookies + pollHarvested.first).toMutableMap()
+                curExpires = (curExpires + pollHarvested.second).toMutableMap()
+                if (pollObj.optString("status") != "assigned") {
+                    return@withContext result(
+                        ok = false, wakeOk = false,
+                        message = "muse.ai tidak lagi memberikan workspace saat menunggu VM (status=${pollObj.optString("status", "?")}).",
+                    )
+                }
+                vmState = pollObj.optString("vm_state", vmState)
+                if (vmState == "RUNNING") return@withContext result(ok = true, wakeOk = true, message = null)
+                if (vmState == "DISABLED") return@withContext result(ok = true, wakeOk = false, message = null)
+            } catch (e: MuseAuthException) {
+                // Sesi ditolak di tengah polling — tidak ada gunanya menunggu
+                // lagi. Cookie hasil rotasi yang sudah dipanen tetap kembali.
+                return@withContext result(ok = false, wakeOk = false, message = e.message)
+            } catch (e: MuseSessionException) {
+                // Error sesi sementara (mis. HTTP non-200/non-JSON): catat
+                // dan terus polling sampai deadline, jangan langsung gagal.
+                lastPollError = e.message
+            } catch (e: IOException) {
+                lastPollError = e.message ?: "kesalahan jaringan"
+            }
+            // CancellationException sengaja TIDAK ditangkap: pembatalan
+            // coroutine harus tetap menjalar (mis. user membatalkan tes).
+        }
+        val detail = lastPollError?.let { " Kesalahan terakhir saat polling: $it." } ?: ""
+        return@withContext result(
+            ok = false, wakeOk = false,
+            message = "Timeout 60 detik menunggu VM muse.ai menjadi RUNNING (vm_state terakhir: ${vmState ?: "?"}).$detail",
         )
     }
 }

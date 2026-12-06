@@ -103,7 +103,7 @@ class AccountsViewModel(
             runCatching { repo.testAccount(account) }
                 .onSuccess { res ->
                     _message.value = if (res.ok) "✅ ${account.label}: sesi valid (VM: ${res.vmState ?: "?"})"
-                    else "❌ ${account.label}: sesi tidak assigned (${res.status}) — login ulang."
+                    else "❌ ${account.label}: ${res.message ?: "sesi tidak assigned (${res.status}) — login ulang."}"
                 }
                 .onFailure { _message.value = it.message }
             _loading.value = false

@@ -83,8 +83,10 @@ class MuseChatRepository(
                 store.updateCookies(account.id, res.cookies, res.expires)
             }
             if (!res.ok) {
-                store.mark(account.id, false, "Sesi belum assigned (${res.status}).")
-                throw MuseSessionException("muse.ai belum memberikan workspace untuk akun ini (status=${res.status}).")
+                // P1-1: tampilkan alasan sebenarnya (mis. timeout wake VM),
+                // bukan "belum assigned" yang menyesatkan saat status assigned.
+                store.mark(account.id, false, res.message ?: "Sesi belum assigned (${res.status}).")
+                throw MuseSessionException(res.message ?: "muse.ai belum memberikan workspace untuk akun ini (status=${res.status}).")
             }
             store.mark(account.id, true, "")
         } catch (e: MuseAuthException) {
@@ -99,7 +101,7 @@ class MuseChatRepository(
         if (res.cookies != account.cookies || res.expires != account.expires) {
             store.updateCookies(account.id, res.cookies, res.expires)
         }
-        store.mark(account.id, res.ok, if (res.ok) "Sesi valid (VM: ${res.vmState ?: "?"})" else "Sesi tidak assigned (${res.status})")
+        store.mark(account.id, res.ok, if (res.ok) "Sesi valid (VM: ${res.vmState ?: "?"})" else (res.message ?: "Sesi tidak assigned (${res.status})"))
         lastRenewAt = lastRenewAt + (account.id to System.currentTimeMillis())
         return res
     }
