@@ -1,7 +1,9 @@
 package com.devcoderama.museapp.ui.theme
 
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 
 /**
@@ -55,8 +57,21 @@ object GlassColors {
 
 @Composable
 fun MuseAppTheme(content: @Composable () -> Unit) {
-    androidx.compose.material3.MaterialTheme(
-        colorScheme = GlassDark,
-        content = content,
-    )
+    // Warna konten default = PUTIH.
+    //
+    // Akar masalah teks/ikon hitam di v0.3.72: Material3 TIDAK memberi warna
+    // konten default dari colorScheme — LocalContentColor bawaannya HITAM,
+    // dan aplikasi ini tidak memakai Surface tingkat atas yang biasanya
+    // menyetelnya. Jadi semua Text/Icon tanpa warna eksplisit (judul bar
+    // atas, ikon gerigi/orang, judul Pengaturan, catatan) tampil hitam di
+    // atas kaca gelap, padahal teks yang diberi warna eksplisit sudah putih.
+    // Dengan provider ini, semua teks & ikon default jadi putih; komponen
+    // yang punya warna sendiri (tombol, error merah, badge biru) tetap
+    // memakai warnanya masing-masing.
+    CompositionLocalProvider(LocalContentColor provides Color.White) {
+        androidx.compose.material3.MaterialTheme(
+            colorScheme = GlassDark,
+            content = content,
+        )
+    }
 }
