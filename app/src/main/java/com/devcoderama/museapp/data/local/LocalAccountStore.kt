@@ -436,7 +436,7 @@ fun parseQuotaText(text: String): AccountQuota {
             break
         }
     }
-    if (weeklyUsed == null && extraUsed == null) return AccountQuota(raw = use.joinToString("\n").take(1000))
+    if (weeklyUsed == null && extraUsed == null) return AccountQuota(raw = use.joinToString("\n").take(1000), weeklyReset = reset, plan = plan)
     return AccountQuota(
         weeklyUsedPct = weeklyUsed,
         extraTokensLeft = extraLeft,
