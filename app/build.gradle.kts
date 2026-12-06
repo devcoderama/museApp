@@ -107,4 +107,8 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+
+    // Unit test JVM (P1-8): parser kuota/cookie, ringkasan akun, logika
+    // snapshot streaming, dan memberIds grup — tanpa WebView / emulator.
+    testImplementation("junit:junit:4.13.2")
 }

@@ -647,10 +647,9 @@ class MuseWebEngine(context: Context) {
         val totalDeadline = sentAt + timeoutSec * 1000L
         Log.d(TAG, "streamChat: menunggu jawaban pertama (timeout pertama 40 dtk, total ${timeoutSec} dtk)")
         _streamPhase.value = StreamPhase.WAITING_FIRST
-        var lastEmitted: String? = null
-        var stable = 0
-        var lastChangeAt = sentAt
-        var gotFirst = false
+        // P1-8: state snapshot (emit / stabil / selesai) tinggal di
+        // StreamSnapshotTracker murni — logika yang sama, teruji unit test.
+        val tracker = StreamSnapshotTracker(baseCount, baseText)
         try {
             while (System.currentTimeMillis() < totalDeadline) {
                 // P0-2: hormati pembatalan (tombol Stop) — delay() sudah
@@ -658,61 +657,58 @@ class MuseWebEngine(context: Context) {
                 // sini supaya pembatalan yang tiba saat pollChat() langsung
                 // dihormati dan tidak pernah ditelan menjadi error generik.
                 currentCoroutineContext().ensureActive()
-                if (!gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
+                if (!tracker.gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
                     _streamPhase.value = StreamPhase.TIMEOUT
                     Log.w(TAG, "streamChat: timeout jawaban pertama 40 dtk")
                     throw MuseStreamTimeoutException(
-                        "Timeout menunggu jawaban pertama Muse (40 dtk).", lastEmitted.orEmpty())
+                        "Timeout menunggu jawaban pertama Muse (40 dtk).", tracker.lastEmitted.orEmpty())
                 }
                 delay(120)
                 val (cnt, cur, hasStop) = pollChat()
                 currentCoroutineContext().ensureActive()
-                if (cur.isEmpty() || (cnt <= baseCount && cur == baseText)) {
-                    // Bubble lama / belum ada jawaban baru — abaikan.
-                    if (System.currentTimeMillis() - sentAt > 14_000) {
-                        val tail = evalString("document.body.innerText.slice(-500)") ?: ""
-                        if ("Still sending" in tail || "Connecting..." in tail) {
-                            _streamPhase.value = StreamPhase.TIMEOUT
-                            Log.w(TAG, "streamChat: Cloud VM muse.ai timeout (Still sending)")
-                            throw MuseEngineException("Cloud VM muse.ai timeout (Still sending).")
+                val nowMs = System.currentTimeMillis()
+                when (val decision = tracker.step(cnt, cur, hasStop, nowMs)) {
+                    is SnapshotDecision.Ignore -> {
+                        // Bubble lama / belum ada jawaban baru — abaikan.
+                        if (nowMs - sentAt > 14_000) {
+                            val tail = evalString("document.body.innerText.slice(-500)") ?: ""
+                            if ("Still sending" in tail || "Connecting..." in tail) {
+                                _streamPhase.value = StreamPhase.TIMEOUT
+                                Log.w(TAG, "streamChat: Cloud VM muse.ai timeout (Still sending)")
+                                throw MuseEngineException("Cloud VM muse.ai timeout (Still sending).")
+                            }
                         }
+                        continue
                     }
-                    continue
-                }
-                if (cur != lastEmitted) {
-                    // Teks berubah (termasuk kalau Muse merevisi jawaban):
-                    // emit snapshot lengkap — konsumen mengganti, bukan menempel.
-                    lastEmitted = cur
-                    stable = 0
-                    lastChangeAt = System.currentTimeMillis()
-                    if (!gotFirst) {
-                        gotFirst = true
-                        _streamPhase.value = StreamPhase.STREAMING
-                        Log.d(TAG, "streamChat: streaming dimulai")
+                    is SnapshotDecision.Emit -> {
+                        // Teks berubah (termasuk kalau Muse merevisi jawaban):
+                        // emit snapshot lengkap — konsumen mengganti, bukan menempel.
+                        if (_streamPhase.value == StreamPhase.WAITING_FIRST) {
+                            _streamPhase.value = StreamPhase.STREAMING
+                            Log.d(TAG, "streamChat: streaming dimulai")
+                        }
+                        emit(decision.text)
                     }
-                    emit(cur)
-                } else {
-                    stable++
-                    val idleMs = System.currentTimeMillis() - lastChangeAt
-                    val stopGoneFinished = !hasStop && stable >= STABLE_POLLS_TO_FINISH && idleMs >= STABLE_MS_TO_FINISH
-                    val stopStuckFinished = hasStop && stable >= STABLE_POLLS_WITH_STOP
-                    if (stopGoneFinished || stopStuckFinished) {
+                    is SnapshotDecision.Finish -> {
                         _streamPhase.value = StreamPhase.DONE
-                        Log.d(TAG, "streamChat: selesai (stabil $stable polling, ${idleMs}ms tanpa token baru, stop=$hasStop)")
+                        Log.d(TAG, "streamChat: selesai (stabil ${tracker.stable} polling, ${nowMs - tracker.lastChangeAt}ms tanpa token baru, stop=$hasStop)")
                         return@flow
+                    }
+                    is SnapshotDecision.Continue -> {
+                        // Teks sama, tapi belum stabil cukup lama — polling lagi.
                     }
                 }
             }
             // Keluar loop = deadline total tercapai tanpa selesai normal.
             _streamPhase.value = StreamPhase.TIMEOUT
-            if (!gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
+            if (!tracker.gotFirst && System.currentTimeMillis() >= firstAnswerDeadline) {
                 Log.w(TAG, "streamChat: timeout jawaban pertama 40 dtk")
                 throw MuseStreamTimeoutException(
                     "Timeout menunggu jawaban pertama Muse (40 dtk).", "")
             }
-            Log.w(TAG, "streamChat: timeout total ${timeoutSec} dtk (parsial ${lastEmitted?.length ?: 0} karakter)")
+            Log.w(TAG, "streamChat: timeout total ${timeoutSec} dtk (parsial ${tracker.lastEmitted?.length ?: 0} karakter)")
             throw MuseStreamTimeoutException(
-                "Timeout total $timeoutSec detik.", lastEmitted.orEmpty())
+                "Timeout total $timeoutSec detik.", tracker.lastEmitted.orEmpty())
         } finally {
             // Dibatalkan (mis. tombol Stop P0-2): jangan biarkan fase
             // menggantung di WAITING_FIRST / STREAMING.
@@ -726,13 +722,9 @@ class MuseWebEngine(context: Context) {
     companion object {
         private const val TAG = "MuseWebEngine"
         /** Timeout jawaban pertama (P0-3): 40 dtk sejak prompt terkirim. */
-        private const val FIRST_ANSWER_TIMEOUT_MS = 40_000L
-        /** Minimal polling stabil berturut-turut sebelum dianggap selesai. */
-        private const val STABLE_POLLS_TO_FINISH = 15
-        /** Minimal jeda tanpa token baru sebelum dianggap selesai. */
-        private const val STABLE_MS_TO_FINISH = 1_000L
-        /** Stabil selama ini dengan tombol Stop masih tampil = macet, selesaikan. */
-        private const val STABLE_POLLS_WITH_STOP = 80
+        private const val FIRST_ANSWER_TIMEOUT_MS = StreamSnapshotTracker.FIRST_ANSWER_TIMEOUT_MS
+        // Ambang stabil/selesai tinggal di StreamSnapshotTracker (P1-8)
+        // — satu sumber kebenaran, supaya engine dan test tidak menyimpang.
     }
 
     fun destroy() {
