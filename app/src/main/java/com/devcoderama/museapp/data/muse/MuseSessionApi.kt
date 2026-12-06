@@ -244,6 +244,22 @@ class MuseSessionApi(
             // coroutine harus tetap menjalar (mis. user membatalkan tes).
         }
         val detail = lastPollError?.let { " Kesalahan terakhir saat polling: $it." } ?: ""
+        // P1-1 awalnya menganggap SEMUA vm_state selain RUNNING/DISABLED
+        // sebagai "belum siap" dan menggagalkan tes setelah 60 detik.
+        // Tapi respons /api/session langsung membuktikan "UNKNOWN" adalah
+        // kondisi nyata pada sesi yang VALID (status=assigned, vm_id +
+        // endpoint wss ada): situs muse.ai sendiri tetap bisa chat dalam
+        // kondisi ini karena halaman web yang menghangatkan VM. Jadi kalau
+        // setelah wake + polling 60 detik statusnya tetap UNKNOWN, jangan
+        // blokir: kembalikan ok=true dengan pesan jujur — sesi valid,
+        // chat dicoba lewat WebView seperti di browser. vm_state lain yang
+        // tidak dikenal (atau null) tetap gagal seperti dulu.
+        if (vmState == "UNKNOWN") {
+            return@withContext result(
+                ok = true, wakeOk = true,
+                message = "Sesi valid, tapi status VM tidak diketahui (UNKNOWN) — chat tetap bisa dicoba, halaman muse.ai yang akan menghangatkan VM.",
+            )
+        }
         return@withContext result(
             ok = false, wakeOk = false,
             message = "Timeout 60 detik menunggu VM muse.ai menjadi RUNNING (vm_state terakhir: ${vmState ?: "?"}).$detail",
